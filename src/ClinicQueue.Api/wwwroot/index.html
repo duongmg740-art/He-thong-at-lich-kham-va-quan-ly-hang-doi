@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f8f7">
+  <title>An Tâm | Đặt lịch khám</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@10.0.0/dist/browser/signalr.min.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="An Tâm - Trang chủ">
+      <span class="brand-mark" aria-hidden="true">+</span>
+      <span>an tâm<span class="brand-dot">.</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Điều hướng chính">
+      <a class="active" href="#booking">Đặt lịch</a>
+      <a href="#tracking">Theo dõi lượt khám</a>
+    </nav>
+    <a class="hotline" href="tel:19001234"><span aria-hidden="true">☎</span> 1900 1234</a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="status-dot"></span> CHĂM SÓC SỨC KHỎE, AN TÂM MỖI NGÀY</div>
+        <h1>Chủ động lịch khám,<br><span>thảnh thơi chờ đến lượt.</span></h1>
+        <p>Đặt lịch nhanh chóng, nhận số thứ tự tự động và theo dõi tiến độ khám theo thời gian thực.</p>
+        <a class="hero-link" href="#booking">Đặt lịch ngay <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="hero-visual" aria-hidden="true">
+        <div class="sun-shape"></div>
+        <div class="doctor-card">
+          <div class="doctor-avatar">✳</div>
+          <div><strong>Chăm sóc tận tâm</strong><span>Đội ngũ bác sĩ chuyên khoa</span></div>
+          <span class="verified">✓</span>
+        </div>
+        <div class="floating-note"><span class="note-icon">↗</span><span><strong>Đặt lịch linh hoạt</strong><small>Chọn giờ phù hợp với bạn</small></span></div>
+      </div>
+    </section>
+
+    <section class="feature-strip" aria-label="Lợi ích">
+      <div><span class="feature-icon">◷</span><span><strong>Tiết kiệm thời gian</strong><small>Chủ động chọn khung giờ</small></span></div>
+      <div><span class="feature-icon">⌁</span><span><strong>Theo dõi trực tiếp</strong><small>Cập nhật lượt khám tức thì</small></span></div>
+      <div><span class="feature-icon">♡</span><span><strong>An tâm chăm sóc</strong><small>Thông tin rõ ràng, thuận tiện</small></span></div>
+    </section>
+
+    <section class="content-grid" id="booking">
+      <div class="booking-panel panel">
+        <div class="section-heading">
+          <div><span class="step-label">BƯỚC 01</span><h2>Đặt lịch khám</h2></div>
+          <span class="heading-icon">✚</span>
+        </div>
+        <form id="booking-form">
+          <label for="doctor">Chọn chuyên khoa / bác sĩ</label>
+          <select id="doctor" name="doctorId" required>
+            <option value="">Đang tải danh sách bác sĩ...</option>
+          </select>
+
+          <div class="form-row">
+            <div>
+              <label for="visit-date">Ngày khám</label>
+              <input id="visit-date" name="date" type="date" required>
+            </div>
+            <div>
+              <label for="slot">Khung giờ còn trống</label>
+              <select id="slot" name="slotId" required disabled>
+                <option value="">Chọn ngày trước</option>
+              </select>
+            </div>
+          </div>
+
+          <label for="patient-name">Họ và tên bệnh nhân</label>
+          <input id="patient-name" name="patientName" type="text" maxlength="120" placeholder="Ví dụ: Nguyễn Minh Châu" autocomplete="name" required>
+
+          <label for="phone">Số điện thoại liên hệ</label>
+          <input id="phone" name="phone" type="tel" maxlength="30" placeholder="09xx xxx xxx" autocomplete="tel" required>
+
+          <button class="primary-button" type="submit">Xác nhận đặt lịch <span aria-hidden="true">→</span></button>
+          <p class="form-message" id="form-message" role="status" aria-live="polite"></p>
+          <p class="privacy-note">Thông tin của bạn chỉ được dùng để hỗ trợ đặt lịch khám.</p>
+        </form>
+      </div>
+
+      <aside class="tracking-panel panel" id="tracking">
+        <div class="section-heading">
+          <div><span class="step-label">TRẠNG THÁI HÔM NAY</span><h2>Tiến độ hàng đợi</h2></div>
+          <span class="live-pill"><i></i> LIVE</span>
+        </div>
+        <label for="queue-doctor">Bác sĩ</label>
+        <select id="queue-doctor"><option value="">Chọn bác sĩ</option></select>
+        <label for="queue-date">Ngày khám</label>
+        <input id="queue-date" type="date">
+        <div class="queue-summary">
+          <div><span>ĐANG PHỤC VỤ</span><strong id="serving-number">—</strong></div>
+          <div class="summary-divider"></div>
+          <div><span>ĐANG CHỜ</span><strong id="waiting-count">—</strong></div>
+        </div>
+        <p class="queue-caption" id="queue-caption">Chọn bác sĩ và ngày khám để xem hàng đợi.</p>
+        <div class="queue-list" id="queue-list">
+          <div class="empty-state">Danh sách chờ sẽ hiển thị tại đây.</div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="appointment-result panel" id="appointment-result" hidden>
+      <div class="result-check">✓</div>
+      <div class="result-content">
+        <span class="step-label">ĐÃ TIẾP NHẬN YÊU CẦU</span>
+        <h2>Lịch khám của bạn</h2>
+        <p id="appointment-details"></p>
+        <div class="queue-ticket"><span>SỐ THỨ TỰ</span><strong id="appointment-number">Đang cấp số...</strong></div>
+        <p class="ticket-help" id="ticket-help">Số thứ tự sẽ được cấp tự động trong giây lát.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer><span class="brand small"><span class="brand-mark">+</span><span>an tâm<span class="brand-dot">.</span></span></span><span>Đặt lịch thuận tiện, chăm sóc an tâm.</span><span>© 2026 An Tâm Clinic</span></footer>
+</body>
+</html>
