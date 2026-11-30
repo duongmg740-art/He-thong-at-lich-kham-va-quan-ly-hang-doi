@@ -1,0 +1,19 @@
+@ClinicQueue.Api_HostAddress = http://localhost:5190
+
+GET {{ClinicQueue.Api_HostAddress}}/health
+Accept: application/json
+
+###
+
+GET {{ClinicQueue.Api_HostAddress}}/doctors
+Accept: application/json
+
+###
+
+GET {{ClinicQueue.Api_HostAddress}}/doctors/1/slots?date=2026-12-01
+Accept: application/json
+
+###
+
+GET {{ClinicQueue.Api_HostAddress}}/queues/1?date=2026-12-01
+Accept: application/json
