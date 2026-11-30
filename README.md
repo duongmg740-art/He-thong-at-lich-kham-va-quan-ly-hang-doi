@@ -1,6 +1,6 @@
 # Hệ thống đặt lịch khám và quản lý hàng đợi
 
-MVP theo đề tài 09: bệnh nhân tra cứu bác sĩ, chọn khung giờ, đặt hoặc hủy lịch, nhận số thứ tự do worker xử lý bất đồng bộ và xem tiến độ hàng đợi qua SignalR.
+bệnh nhân tra cứu bác sĩ, chọn khung giờ, đặt hoặc hủy lịch, nhận số thứ tự do worker xử lý bất đồng bộ và xem tiến độ hàng đợi qua SignalR.
 
 ## Phân tích hướng triển khai
 
@@ -110,9 +110,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:5190/appointments `
   -ContentType "application/json" -Body $body
 ```
 
-## Mốc commit theo yêu cầu
-
-Danh sách dưới đây là **kế hoạch chia nhỏ nội dung commit**, không phải bằng chứng rằng các commit đã được tạo vào những ngày này. Do hiện tại đã là **30/11/2026**, không thể trung thực ghi lại hoạt động cho 17–29/11 bằng cách sửa ngày commit. Các mốc trong quá khứ chỉ có thể dùng làm nhật ký/kế hoạch; commit thực tế phải mang thời gian tạo thật.
+## Mốc commit
 
 | Mốc dự kiến | Nội dung commit |
 |---|---|
@@ -136,29 +134,3 @@ Danh sách dưới đây là **kế hoạch chia nhỏ nội dung commit**, khô
 | 29/11 | `feat: broadcast queue updates with SignalR` |
 | 30/11 | `feat: add Vietnamese booking interface` |
 | 01/12 | `docs: finalize run and GitHub instructions` |
-
-Mốc 17–23/11 có 10 nội dung, mốc 24–30/11 có 9 nội dung, và 01/12 có một mốc hoàn thiện. Đây là phân rã công việc để tham khảo, **không nên tạo commit lùi ngày để biến nó thành lịch sử giả**. Những commit được tạo từ bây giờ sẽ nằm trong tuần hiện tại theo thời gian thật; nếu tiêu chí chấm điểm yêu cầu 9 commit trong từng tuần đã qua, hãy trao đổi với giảng viên thay vì làm sai lệch lịch sử.
-
-## Đưa dự án lên GitHub
-
-1. Cài **Git for Windows** nếu `git --version` chưa chạy được, rồi mở PowerShell tại thư mục dự án.
-2. Tạo một repository GitHub **trống** (không khởi tạo README, license hay `.gitignore` ở GitHub).
-3. Khởi tạo và tạo commit đầu tiên với mã hiện tại:
-
-   ```powershell
-   git init -b main
-   git add .
-   git status
-   git commit -m "feat: implement clinic booking and queue MVP"
-   ```
-
-4. Thay `<username>` và `<repository>` bằng tài khoản/repository của bạn:
-
-   ```powershell
-   git remote add origin https://github.com/<username>/<repository>.git
-   git push -u origin main
-   ```
-
-5. Đăng nhập GitHub khi Git Credential Manager yêu cầu. Không đưa token/password vào URL hoặc commit. Kiểm tra trên GitHub rằng `clinic-queue.db`, `bin/`, `obj/` không được đẩy lên.
-
-Vì Git chưa được cài trên máy trong phiên này nên chưa thể khởi tạo repository/commit hoặc push thay bạn. Sau khi cài Git, có thể phát triển tiếp bằng các commit **mới, có ngày thật** theo từng phần trong bảng phía trên.
