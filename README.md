@@ -1,164 +1,217 @@
 # Hệ thống đặt lịch khám và quản lý hàng đợi
 
-MVP theo đề tài 09: bệnh nhân tra cứu bác sĩ, chọn khung giờ, đặt hoặc hủy lịch, nhận số thứ tự do worker xử lý bất đồng bộ và xem tiến độ hàng đợi qua SignalR.
+Ứng dụng web cho phép bệnh nhân tìm bác sĩ, chọn khung giờ, đặt hoặc hủy lịch khám và theo dõi số thứ tự. API xử lý yêu cầu đặt lịch nhanh, còn việc cấp số được thực hiện bất đồng bộ qua RabbitMQ. Khi hàng đợi thay đổi, SignalR gửi cập nhật đến trình duyệt.
 
-## Phân tích hướng triển khai
+## Ảnh giao diện khi chạy thử
 
-| Hướng | Ưu điểm | Hạn chế | Đánh giá |
-|---|---|---|---|
-| Xử lý cấp số trực tiếp trong API | Ít thành phần, dễ bắt đầu | Request đặt lịch phụ thuộc worker/logic cấp số; khó chịu tải đột biến | Không chọn |
-| Xếp hàng trong bộ nhớ | Làm mẫu nhanh | Mất yêu cầu khi ứng dụng khởi động lại, không chia sẻ giữa nhiều instance | Không chọn |
-| RabbitMQ + outbox + worker + SignalR | Tách request khỏi xử lý cấp số, message bền vững, dễ mở rộng consumer | Cần vận hành broker; phải xử lý retry và message lặp | Chọn cho đề tài |
+Ảnh được chụp từ ứng dụng đang chạy local. Ảnh thứ hai minh họa việc chọn bác sĩ và khung giờ còn trống; chưa gửi yêu cầu đặt lịch.
 
-### Kiến trúc hiện thực
+![Tổng quan giao diện đặt lịch và theo dõi hàng đợi](docs/screenshots/clinic-queue-desktop.png)
+
+![Form đặt lịch với bác sĩ và khung giờ đã chọn](docs/screenshots/clinic-queue-booking.png)
+
+## Repo này có gì?
+
+- **API .NET 10:** tra cứu bác sĩ, khung giờ, lịch hẹn và hàng đợi.
+- **SQLite + EF Core:** lưu bác sĩ, khung giờ, lịch hẹn, lượt đang phục vụ và các sự kiện chờ gửi.
+- **RabbitMQ:** nhận yêu cầu cấp số và chuyển sự kiện thay đổi hàng đợi.
+- **SignalR:** cập nhật số đang phục vụ và số bệnh nhân đang chờ theo thời gian thực.
+- **Giao diện web tiếng Việt:** đặt lịch và xem tiến độ, được ASP.NET Core phục vụ từ `wwwroot`.
+- **Kiểm thử tích hợp:** kiểm tra đặt lịch, sức chứa khung giờ và hủy lịch.
+
+Đây là ứng dụng mẫu chạy trên một máy, không phải hệ thống y tế sẵn sàng triển khai thực tế. Hướng dẫn bên dưới giải thích cấu trúc, luồng xử lý, API và cách chạy.
+
+## Công nghệ và lựa chọn kiến trúc
+
+| Thành phần | Công nghệ | Vai trò |
+|---|---|---|
+| Backend | ASP.NET Core Minimal API, .NET 10 | HTTP API, phục vụ giao diện và chạy worker |
+| Lưu trữ | EF Core, SQLite | Dữ liệu lịch khám và transactional outbox |
+| Message broker | RabbitMQ | Tách luồng đặt lịch khỏi luồng cấp số |
+| Cập nhật trực tiếp | SignalR | Gửi trạng thái hàng đợi đến các client đang theo dõi |
+| Frontend | HTML, CSS, JavaScript | Giao diện đặt lịch và theo dõi hàng đợi |
+| Test | xUnit, ASP.NET Core integration testing | Kiểm tra API với SQLite tạm |
+
+### Vì sao dùng RabbitMQ và outbox?
+
+Nếu cấp số ngay trong request HTTP, thời gian phản hồi sẽ phụ thuộc vào xử lý hàng đợi. Nếu chỉ xếp yêu cầu trong bộ nhớ, yêu cầu có thể mất khi ứng dụng khởi động lại. Repo này chọn ghi lịch hẹn và sự kiện cần xử lý vào SQLite trong cùng transaction; một publisher riêng đọc outbox rồi gửi message đến RabbitMQ.
+
+Luồng này giúp API tiếp nhận lịch ngay cả khi RabbitMQ tạm thời không hoạt động. Khi broker sẵn sàng, publisher thử gửi lại các message chưa được xác nhận. Worker chỉ xác nhận message sau khi cập nhật cơ sở dữ liệu. Vì hệ thống có thể gửi lại message sau lỗi hoặc khởi động lại, các consumer cần xử lý message lặp an toàn.
+
+Để giữ phạm vi demo gọn, API và ba hosted service hiện chạy trong cùng một tiến trình. RabbitMQ vẫn tách riêng các luồng bằng exchange, queue và routing key; có thể tách worker thành service riêng khi cần mở rộng.
+
+## Cấu trúc thư mục
 
 ```text
-Trình duyệt
-  ├─ HTTP ─> ASP.NET Core API ─> SQLite
-  │                              └─ Outbox (cùng transaction với lịch hẹn)
-  └─ SignalR <─ Notification Worker <─ RabbitMQ: queue.updated
-
-Outbox Publisher ─> RabbitMQ: appointment.number.requested
-                         └─ Queue Number Worker ─> SQLite + outbox queue.updated
+.
+├── ClinicQueue.slnx
+├── compose.yaml
+├── src/
+│   └── ClinicQueue.Api/
+│       ├── Contracts/    # Request, response và message contracts
+│       ├── Data/         # EF Core DbContext và dữ liệu khởi tạo
+│       ├── Models/       # Bác sĩ, khung giờ, lịch hẹn, hàng đợi, outbox
+│       ├── Realtime/     # SignalR hub và quy tắc đặt tên group
+│       ├── Services/     # Publisher, queue worker, notification worker
+│       ├── wwwroot/      # Giao diện HTML, CSS, JavaScript
+│       ├── ApiEndpoints.cs
+│       └── Program.cs
+└── tests/
+    └── ClinicQueue.Api.Tests/
+        ├── ClinicApiFactory.cs
+        └── AppointmentApiTests.cs
 ```
 
-Ba hosted service chạy trong cùng ứng dụng để đơn giản hóa triển khai đồ án; các hàng đợi và routing key đã tách riêng để có thể tách worker thành service độc lập sau này. Outbox giữ yêu cầu trong cơ sở dữ liệu khi RabbitMQ tạm thời không sẵn sàng; publisher đánh dấu đã gửi sau publisher confirm. Consumer cấp số xử lý tuần tự, chỉ ack sau khi lưu giao dịch; lỗi tạm thời được đưa lại hàng đợi, message sai định dạng đi vào dead-letter queue. Việc phát event có ngữ nghĩa ít nhất một lần, vì vậy client/consumer nên chấp nhận thông báo lặp.
+### Các thực thể dữ liệu
 
-SQLite phù hợp cho bản chạy thử một máy; khi triển khai nhiều instance nên chuyển sang PostgreSQL/SQL Server và dùng migrations. Dữ liệu lịch khám mẫu được tạo khi khởi động lần đầu. Đây là đồ án mẫu, chưa có đăng nhập, phân quyền bác sĩ, xác thực danh tính bệnh nhân, hay cơ chế ẩn danh dữ liệu cá nhân; không dùng với dữ liệu bệnh nhân thật.
+- `Doctor`: tên, chuyên khoa, phòng khám và mô tả.
+- `AppointmentSlot`: bác sĩ, thời gian bắt đầu, sức chứa và số chỗ đã đặt.
+- `Appointment`: thông tin đặt khám, khung giờ, số thứ tự và trạng thái.
+- `DoctorQueue`: số thứ tự đang phục vụ của một bác sĩ trong một ngày.
+- `OutboxMessage`: message cần gửi đến RabbitMQ và thời điểm đã gửi.
 
-## Thành phần và dữ liệu
+Khi khởi tạo lần đầu, ứng dụng tạo ba bác sĩ mẫu và các khung giờ trong bảy ngày tiếp theo. Mỗi ngày có các giờ 09:00, 11:00 và 14:00; mỗi khung giờ có sức chứa năm lượt. Schema được tạo bằng `EnsureCreated`; dự án hiện chưa có EF Core migrations.
 
-- **.NET 10 / Minimal API:** API đặt lịch và tra cứu.
-- **EF Core + SQLite:** bác sĩ, khung giờ, lịch hẹn, trạng thái hàng đợi, outbox.
-- **RabbitMQ:** yêu cầu cấp số `appointment.number.requested`; event `queue.updated`.
-- **SignalR:** phát `QueueUpdated` đến nhóm theo bác sĩ/ngày và lịch hẹn.
-- **Web tĩnh:** giao diện tiếng Việt responsive, được ASP.NET Core phục vụ từ `wwwroot`.
+## Luồng xử lý chính
 
-Các thực thể chính: `Doctor`, `AppointmentSlot`, `Appointment`, `DoctorQueue`, `OutboxMessage`. Số chỗ được giữ bằng câu lệnh cập nhật có điều kiện trong transaction, tránh nhận vượt quá sức chứa khi nhiều lượt đặt cùng lúc.
+1. Trình duyệt tải danh sách bác sĩ qua `GET /doctors`, sau đó lấy khung giờ qua `GET /doctors/{id}/slots`.
+2. Khi đặt lịch, API kiểm tra dữ liệu và dùng câu lệnh cập nhật có điều kiện để giữ chỗ, tránh nhận quá sức chứa.
+3. Trong cùng transaction, API lưu lịch hẹn ở trạng thái `PendingNumber` và message `appointment.number.requested` vào outbox; API trả `202 Accepted`.
+4. Outbox publisher gửi message đã lưu đến RabbitMQ với publisher confirm.
+5. Queue Number Worker lấy yêu cầu, cấp số kế tiếp theo bác sĩ/ngày, đổi trạng thái sang `Waiting` và ghi event `queue.updated` vào outbox.
+6. Notification Worker nhận event và gửi `QueueUpdated` qua SignalR đến group của hàng đợi hoặc lịch hẹn.
+7. Giao diện tải lại trạng thái từ API khi cần; nếu chưa kết nối được SignalR, trang đặt lịch có thể kiểm tra trạng thái yêu cầu định kỳ.
+
+Trạng thái lịch hẹn:
+
+```text
+PendingNumber -> Waiting -> Serving -> Completed
+       \             \
+        +-------------+-> Cancelled
+```
+
+Chỉ lịch chưa bắt đầu khám mới được hủy. Lịch đang `Serving` hoặc đã `Completed` sẽ bị từ chối hủy.
+
+## Chạy trên Windows
+
+### Yêu cầu
+
+- .NET 10 SDK.
+- Docker Desktop để chạy RabbitMQ bằng Compose, hoặc một RabbitMQ tương thích trên `localhost:5672`.
+- Internet cho font và SignalR JavaScript client được tải từ CDN trong giao diện.
+
+Mở PowerShell tại thư mục repo. Khởi động broker:
+
+```powershell
+docker compose -f compose.yaml up -d
+```
+
+RabbitMQ Management UI: `http://localhost:15672`
+
+- User: `clinicdev`
+- Password: `clinicdev-password`
+
+Đây là thông tin dành riêng cho môi trường phát triển local, không dùng trong triển khai thật.
+
+Chạy ứng dụng:
+
+```powershell
+dotnet run --project src\ClinicQueue.Api\ClinicQueue.Api.csproj
+```
+
+Mở giao diện tại `http://localhost:5190`. Kiểm tra API và kết nối cơ sở dữ liệu tại `http://localhost:5190/health`.
+
+Tắt RabbitMQ khi không dùng:
+
+```powershell
+docker compose -f compose.yaml down
+```
+
+Nếu RabbitMQ chưa chạy, API vẫn khởi động và lưu lịch cùng outbox vào SQLite. Lịch mới sẽ ở trạng thái `PendingNumber` cho đến khi worker xử lý được message. `/health` chỉ kiểm tra cơ sở dữ liệu, không kiểm tra RabbitMQ.
 
 ## API
 
+Các endpoint dùng trực tiếp ở root, không có tiền tố `/api`.
+
 | Method | Route | Mô tả |
 |---|---|---|
-| `GET` | `/doctors?search=` | Tìm bác sĩ/chuyên khoa |
-| `GET` | `/doctors/{id}/slots?date=yyyy-MM-dd` | Khung giờ còn chỗ |
-| `POST` | `/appointments` | Tạo lịch, ghi outbox, trả `202 Accepted` |
-| `DELETE` | `/appointments/{id}` | Hủy lịch chưa khám |
-| `GET` | `/appointments/{id}` | Tra cứu lịch hẹn |
-| `GET` | `/queues/{doctorId}?date=yyyy-MM-dd` | Lượt đang phục vụ và danh sách số đang chờ |
-| `POST` | `/queues/{doctorId}/next?date=yyyy-MM-dd` | Bác sĩ gọi lượt kế tiếp (API mở rộng) |
-| `GET` | `/health` | Kiểm tra API và kết nối cơ sở dữ liệu |
-| SignalR | `/hubs/queue` | `JoinDoctorQueue(doctorId, date)`, `WatchAppointment(appointmentId)` |
+| `GET` | `/doctors?search=` | Danh sách bác sĩ; tìm theo tên hoặc chuyên khoa |
+| `GET` | `/doctors/{doctorId}/slots?date=yyyy-MM-dd` | Khung giờ tương lai của bác sĩ trong ngày |
+| `POST` | `/appointments` | Tạo lịch, giữ chỗ và xếp yêu cầu cấp số |
+| `GET` | `/appointments/{appointmentId}` | Tra cứu một lịch hẹn |
+| `DELETE` | `/appointments/{appointmentId}` | Hủy lịch chưa bắt đầu khám |
+| `GET` | `/queues/{doctorId}?date=yyyy-MM-dd` | Số đang phục vụ và danh sách số đang chờ |
+| `POST` | `/queues/{doctorId}/next?date=yyyy-MM-dd` | Gọi lượt chờ kế tiếp |
+| `GET` | `/health` | Kiểm tra kết nối cơ sở dữ liệu |
 
-Payload đặt lịch:
+`date` là tùy chọn ở các endpoint hàng đợi/khung giờ; mặc định là ngày hiện tại theo giờ local của máy chạy API. Dữ liệu giờ khám mẫu bắt đầu từ ngày kế tiếp.
+
+### Đặt lịch
+
+Lấy `slotId` từ endpoint khung giờ, sau đó gửi:
 
 ```json
 {
-  "patientName": "Nguyễn Minh Châu",
+  "patientName": "Nguyen Minh Chau",
   "phone": "0900000000",
   "slotId": 1
 }
 ```
 
-Trạng thái lịch hẹn: `PendingNumber` → `Waiting` → `Serving` → `Completed`; lịch có thể chuyển sang `Cancelled` trước khi lượt khám bắt đầu.
+Ví dụ PowerShell:
 
-## Chạy trên Windows
+```powershell
+$date = (Get-Date).AddDays(1).ToString("yyyy-MM-dd")
+$slots = Invoke-RestMethod "http://localhost:5190/doctors/1/slots?date=$date"
+$slot = $slots | Select-Object -First 1
 
-Yêu cầu: .NET 10 SDK. Để cấp số và nhận cập nhật realtime, cần Docker Desktop hoặc một RabbitMQ tương thích trên `localhost:5672`. Trong phiên tạo dự án này .NET 10 đã có; Git và Docker chưa có trong PATH.
+$body = @{
+  patientName = "Nguyen Minh Chau"
+  phone = "0900000000"
+  slotId = $slot.id
+} | ConvertTo-Json
 
-1. Tại thư mục dự án, khởi động RabbitMQ:
+$appointment = Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:5190/appointments" `
+  -ContentType "application/json" `
+  -Body $body
 
-   ```powershell
-   docker compose -f compose.yaml up -d
-   ```
+$appointment
+```
 
-   RabbitMQ Management UI: `http://localhost:15672` (thông tin đăng nhập **chỉ dành cho phát triển local**: `clinicdev` / `clinicdev-password`).
+Tạo lịch thành công trả `202 Accepted`; ban đầu `status` thường là `PendingNumber`, sau đó worker chuyển sang `Waiting` khi RabbitMQ hoạt động. Dữ liệu không hợp lệ trả `400`, không tìm thấy khung giờ trả `404`, khung giờ hết chỗ hoặc đã qua trả `409`.
 
-2. Chạy ứng dụng:
+## Realtime với SignalR
 
-   ```powershell
-   dotnet run --project src\ClinicQueue.Api\ClinicQueue.Api.csproj
-   ```
+Hub nằm tại `/hubs/queue` và cung cấp các phương thức:
 
-3. Mở `http://localhost:5190`. OpenAPI health check: `http://localhost:5190/health`.
+- `JoinDoctorQueue(doctorId, date)`: theo dõi hàng đợi của bác sĩ trong ngày.
+- `WatchAppointment(appointmentId)`: nhận cập nhật của một lịch hẹn.
 
-Nếu RabbitMQ chưa chạy, API vẫn khởi động và lưu yêu cầu trong outbox; lịch mới sẽ ở trạng thái `PendingNumber` cho tới khi broker/worker hoạt động. Mã kết nối thử lại và ghi lỗi vào log. Script SignalR client và font giao diện tải từ CDN nên giao diện realtime cần Internet; API vẫn hoạt động không phụ thuộc các tài nguyên này.
+Client nhận event `QueueUpdated`. Thông tin gửi đến group bác sĩ gồm số thứ tự, số đang phục vụ, số đang chờ và trạng thái; thông tin gửi riêng đến group lịch hẹn kèm mã lịch. Giao diện dùng SignalR để cập nhật, đồng thời đọc lại lịch từ API để tránh bỏ lỡ event đến trước khi client tham gia group.
 
-Chạy kiểm thử tích hợp (dùng SQLite tạm và không cần RabbitMQ):
+## Kiểm thử
+
+Chạy toàn bộ kiểm thử từ thư mục repo:
 
 ```powershell
 dotnet test ClinicQueue.slnx
 ```
 
-## Kiểm tra nhanh API
+Các kiểm thử hiện có bao gồm:
 
-```powershell
-Invoke-RestMethod http://localhost:5190/doctors
-Invoke-RestMethod 'http://localhost:5190/doctors/1/slots?date=2026-12-01'
-Invoke-RestMethod http://localhost:5190/health
-```
+- Đặt lịch làm giảm một chỗ; hủy lịch trả lại chỗ.
+- Từ chối yêu cầu thiếu tên bệnh nhân.
+- Từ chối lượt đặt vượt quá sức chứa với `409 Conflict`.
 
-Tạo lịch với `slotId` lấy từ API khung giờ:
+Test dùng SQLite tạm, không cần RabbitMQ. RabbitMQ worker và luồng SignalR end-to-end cần được kiểm tra thêm khi broker đang chạy.
 
-```powershell
-$body = @{
-  patientName = "Nguyễn Minh Châu"
-  phone = "0900000000"
-  slotId = 1
-} | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://localhost:5190/appointments `
-  -ContentType "application/json" -Body $body
-```
+## Giới hạn và lưu ý triển khai
 
-## Mốc commit theo yêu cầu
-
-Danh sách dưới đây là **kế hoạch chia nhỏ nội dung commit**, không phải bằng chứng rằng các commit đã được tạo vào những ngày này. Do hiện tại đã là **30/11/2026**, không thể trung thực ghi lại hoạt động cho 17–29/11 bằng cách sửa ngày commit. Các mốc trong quá khứ chỉ có thể dùng làm nhật ký/kế hoạch; commit thực tế phải mang thời gian tạo thật.
-
-| Mốc dự kiến | Nội dung commit |
-|---|---|
-| 17/11 | `chore: scaffold .NET 10 clinic API` |
-| 17/11 | `feat: define doctor and appointment entities` |
-| 18/11 | `feat: model clinic data with EF Core` |
-| 18/11 | `feat: seed doctors and appointment slots` |
-| 19/11 | `feat: add doctor directory endpoint` |
-| 20/11 | `feat: expose available appointment slots` |
-| 20/11 | `feat: validate appointment booking requests` |
-| 21/11 | `feat: reserve appointment capacity atomically` |
-| 22/11 | `feat: add appointment lookup and cancellation` |
-| 23/11 | `docs: document API and local setup` |
-| 24/11 | `chore: add local RabbitMQ service` |
-| 24/11 | `feat: persist booking events in an outbox` |
-| 25/11 | `feat: publish outbox messages to RabbitMQ` |
-| 26/11 | `feat: assign queue numbers asynchronously` |
-| 26/11 | `feat: make queue processing retryable` |
-| 27/11 | `feat: expose live queue status` |
-| 28/11 | `feat: add next-patient workflow` |
-| 29/11 | `feat: broadcast queue updates with SignalR` |
-| 30/11 | `feat: add Vietnamese booking interface` |
-| 01/12 | `docs: finalize run and GitHub instructions` |
-
-Mốc 17–23/11 có 10 nội dung, mốc 24–30/11 có 9 nội dung, và 01/12 có một mốc hoàn thiện. Đây là phân rã công việc để tham khảo, **không nên tạo commit lùi ngày để biến nó thành lịch sử giả**. Những commit được tạo từ bây giờ sẽ nằm trong tuần hiện tại theo thời gian thật; nếu tiêu chí chấm điểm yêu cầu 9 commit trong từng tuần đã qua, hãy trao đổi với giảng viên thay vì làm sai lệch lịch sử.
-
-## Đưa dự án lên GitHub
-
-1. Cài **Git for Windows** nếu `git --version` chưa chạy được, rồi mở PowerShell tại thư mục dự án.
-2. Tạo một repository GitHub **trống** (không khởi tạo README, license hay `.gitignore` ở GitHub).
-3. Khởi tạo và tạo commit đầu tiên với mã hiện tại:
-
-   ```powershell
-   git init -b main
-   git add .
-   git status
-   git commit -m "feat: implement clinic booking and queue MVP"
-   ```
-
-4. Thay `<username>` và `<repository>` bằng tài khoản/repository của bạn:
-
-   ```powershell
-   git remote add origin https://github.com/<username>/<repository>.git
-   git push -u origin main
-   ```
-
-5. Đăng nhập GitHub khi Git Credential Manager yêu cầu. Không đưa token/password vào URL hoặc commit. Kiểm tra trên GitHub rằng `clinic-queue.db`, `bin/`, `obj/` không được đẩy lên.
-
-Vì Git chưa được cài trên máy trong phiên này nên chưa thể khởi tạo repository/commit hoặc push thay bạn. Sau khi cài Git, có thể phát triển tiếp bằng các commit **mới, có ngày thật** theo từng phần trong bảng phía trên.
+- Đây là bản demo chưa có đăng nhập, phân quyền bác sĩ hoặc xác minh bệnh nhân. Không dùng dữ liệu bệnh nhân thật.
+- Tên và số điện thoại được lưu trong SQLite; endpoint tra cứu lịch chưa có cơ chế xác thực quyền truy cập.
+- SQLite và `EnsureCreated` phù hợp cho chạy thử một máy. Triển khai nhiều instance cần database dùng chung, migrations, kiểm soát cạnh tranh cấp số và backup.
+- Outbox/RabbitMQ hỗ trợ gửi lại message; consumer và client cần chấp nhận event lặp.
+- Cấu hình RabbitMQ trong `appsettings.json` và `compose.yaml` chỉ dành cho local. Cần chuyển credential sang secret/environment config khi triển khai.
+- Compose hiện không khai báo volume cho RabbitMQ; khi xóa container, dữ liệu broker có thể mất. SQLite database được `.gitignore` loại khỏi Git.
+- Thời gian khung khám dùng múi giờ local của máy chạy API.
