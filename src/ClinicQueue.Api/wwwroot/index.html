@@ -116,6 +116,8 @@
         <h2>Lịch khám của bạn</h2>
         <p id="appointment-details"></p>
         <div class="appointment-reference"><span>MÃ LỊCH HẸN</span><code id="appointment-id"></code></div>
+        <div class="appointment-reference"><span>MÃ TRUY CẬP RIÊNG</span><code id="appointment-access-token"></code></div>
+        <p class="ticket-help">Hãy lưu cả hai mã ở nơi an toàn. Mã truy cập cho phép xem và hủy lịch của bạn.</p>
         <div class="queue-ticket"><span>SỐ THỨ TỰ</span><strong id="appointment-number">Đang cấp số...</strong></div>
         <p class="ticket-help" id="ticket-help">Số thứ tự sẽ được cấp tự động trong giây lát.</p>
       </div>
@@ -129,8 +131,10 @@
         <label for="lookup-id">Mã lịch hẹn</label>
         <div class="lookup-row">
           <input id="lookup-id" name="appointmentId" type="text" inputmode="text" autocomplete="off" required placeholder="Dán mã lịch hẹn của bạn">
-          <button class="secondary-button" type="submit">Tra cứu</button>
         </div>
+        <label for="lookup-access-token">Mã truy cập riêng</label>
+        <input id="lookup-access-token" name="accessToken" type="password" autocomplete="off" required placeholder="Nhập mã truy cập được cấp khi đặt lịch">
+        <button class="secondary-button" type="submit">Tra cứu</button>
         <p class="form-message" id="lookup-message" role="status" aria-live="polite"></p>
       </form>
       <div class="lookup-result" id="lookup-result" hidden>

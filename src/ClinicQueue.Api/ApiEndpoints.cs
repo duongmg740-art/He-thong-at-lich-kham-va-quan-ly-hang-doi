@@ -1,8 +1,14 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using ClinicQueue.Api.Contracts;
 using ClinicQueue.Api.Data;
 using ClinicQueue.Api.Models;
 using ClinicQueue.Api.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ClinicQueue.Api;
 
@@ -64,9 +70,19 @@ public static class ApiEndpoints
         app.MapDelete("/appointments/{appointmentId:guid}", CancelAppointmentAsync);
         app.MapGet("/appointments/{appointmentId:guid}", GetAppointmentAsync);
         app.MapGet("/queues/{doctorId:int}", GetQueueAsync);
-        app.MapPost("/queues/{doctorId:int}/next", ServeNextAsync);
-        app.MapPost("/queues/{doctorId:int}/complete", CompleteCurrentAsync);
-        app.MapGet("/staff/queues/{doctorId:int}", GetStaffQueueAsync);
+        app.MapPost("/queues/{doctorId:int}/next", ServeNextAsync).RequireAuthorization("Staff");
+        app.MapPost("/queues/{doctorId:int}/complete", CompleteCurrentAsync).RequireAuthorization("Staff");
+        app.MapGet("/staff/queues/{doctorId:int}", GetStaffQueueAsync).RequireAuthorization("Staff");
+        app.MapPost("/staff/login", StaffLoginAsync)
+            .AllowAnonymous()
+            .RequireRateLimiting("staff-login");
+        app.MapGet("/staff/session", (HttpContext context) => Results.Ok(new
+        {
+            username = context.User.Identity?.Name
+        })).RequireAuthorization("Staff");
+        app.MapPost(
+            "/staff/logout",
+            (Func<HttpContext, Task<IResult>>)StaffLogoutAsync).RequireAuthorization("Staff");
         app.MapGet("/health", async (ClinicDbContext db, CancellationToken cancellationToken) =>
         {
             var databaseReady = await db.Database.CanConnectAsync(cancellationToken);
@@ -79,6 +95,7 @@ public static class ApiEndpoints
     private static async Task<IResult> CreateAppointmentAsync(
         CreateAppointmentRequest request,
         ClinicDbContext db,
+        AppointmentAccessTokenService accessTokens,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.PatientName) || request.PatientName.Trim().Length > 120)
@@ -123,6 +140,7 @@ public static class ApiEndpoints
             Status = AppointmentStatuses.PendingNumber,
             CreatedAt = DateTime.UtcNow
         };
+        var accessToken = accessTokens.Create(appointment.Id);
 
         db.Appointments.Add(appointment);
         db.OutboxMessages.Add(new OutboxMessage
@@ -137,14 +155,23 @@ public static class ApiEndpoints
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return Results.Accepted($"/appointments/{appointment.Id}", ToResponse(appointment));
+        return Results.Accepted($"/appointments/{appointment.Id}", new AppointmentCreatedResponse(
+            ToResponse(appointment),
+            accessToken));
     }
 
     private static async Task<IResult> GetAppointmentAsync(
         Guid appointmentId,
+        HttpContext context,
         ClinicDbContext db,
+        AppointmentAccessTokenService accessTokens,
         CancellationToken cancellationToken)
     {
+        if (!accessTokens.IsValid(appointmentId, context.Request.Headers["X-Appointment-Access-Token"]))
+        {
+            return Results.Unauthorized();
+        }
+
         var appointment = await db.Appointments
             .AsNoTracking()
             .Include(item => item.Doctor)
@@ -158,9 +185,16 @@ public static class ApiEndpoints
 
     private static async Task<IResult> CancelAppointmentAsync(
         Guid appointmentId,
+        HttpContext context,
         ClinicDbContext db,
+        AppointmentAccessTokenService accessTokens,
         CancellationToken cancellationToken)
     {
+        if (!accessTokens.IsValid(appointmentId, context.Request.Headers["X-Appointment-Access-Token"]))
+        {
+            return Results.Unauthorized();
+        }
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var appointment = await db.Appointments
             .Include(item => item.Slot)
@@ -407,6 +441,53 @@ public static class ApiEndpoints
             queue?.CurrentServingNumber ?? 0,
             waitingCount,
             appointment.Status));
+    }
+
+    private static async Task<IResult> StaffLoginAsync(
+        StaffLoginRequest request,
+        HttpContext context,
+        IOptions<StaffAuthOptions> staffAuth)
+    {
+        var credentials = staffAuth.Value;
+        var usernameMatches = FixedTimeEquals(request.Username, credentials.Username);
+        var passwordMatches = FixedTimeEquals(request.Password, credentials.Password);
+        if (!(usernameMatches & passwordMatches))
+        {
+            return Results.Unauthorized();
+        }
+
+        var claims = new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, credentials.Username),
+            new Claim(ClaimTypes.Name, credentials.Username),
+            new Claim(ClaimTypes.Role, "Staff")
+        };
+        var principal = new ClaimsPrincipal(
+            new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+        await context.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            principal,
+            new AuthenticationProperties
+            {
+                IsPersistent = false,
+                AllowRefresh = true,
+                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
+            });
+
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> StaffLogoutAsync(HttpContext context)
+    {
+        await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        return Results.NoContent();
+    }
+
+    private static bool FixedTimeEquals(string? supplied, string expected)
+    {
+        var suppliedHash = SHA256.HashData(Encoding.UTF8.GetBytes(supplied ?? string.Empty));
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(suppliedHash, expectedHash);
     }
 
     private static AppointmentResponse ToResponse(Appointment appointment) => new(

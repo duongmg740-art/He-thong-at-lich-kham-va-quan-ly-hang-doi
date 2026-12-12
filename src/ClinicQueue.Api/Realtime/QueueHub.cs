@@ -1,8 +1,9 @@
+using ClinicQueue.Api.Services;
 using Microsoft.AspNetCore.SignalR;
 
 namespace ClinicQueue.Api.Realtime;
 
-public sealed class QueueHub : Hub
+public sealed class QueueHub(AppointmentAccessTokenService accessTokens) : Hub
 {
     public Task JoinDoctorQueue(int doctorId, DateTime date)
     {
@@ -10,8 +11,13 @@ public sealed class QueueHub : Hub
         return Groups.AddToGroupAsync(Context.ConnectionId, group);
     }
 
-    public Task WatchAppointment(Guid appointmentId)
+    public Task WatchAppointment(Guid appointmentId, string accessToken)
     {
+        if (!accessTokens.IsValid(appointmentId, accessToken))
+        {
+            throw new HubException("Mã truy cập lịch hẹn không hợp lệ.");
+        }
+
         return Groups.AddToGroupAsync(Context.ConnectionId, QueueGroups.ForAppointment(appointmentId));
     }
 }

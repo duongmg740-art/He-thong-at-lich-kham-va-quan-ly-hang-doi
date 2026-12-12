@@ -16,7 +16,8 @@
 - **SQLite + EF Core:** lưu bác sĩ, khung giờ, lịch hẹn, lượt đang phục vụ và các sự kiện chờ gửi.
 - **RabbitMQ:** nhận yêu cầu cấp số và chuyển sự kiện thay đổi hàng đợi.
 - **SignalR:** cập nhật số đang phục vụ và số bệnh nhân đang chờ theo thời gian thực.
-- **Giao diện web tiếng Việt:** đặt lịch và xem tiến độ, được ASP.NET Core phục vụ từ `wwwroot`.
+- **Giao diện web tiếng Việt:** bệnh nhân đặt/tra cứu/hủy lịch; nhân viên đăng nhập để quản lý hàng đợi.
+- **Xác thực:** cookie phiên cho nhân viên và mã truy cập riêng cho từng lịch hẹn của bệnh nhân.
 - **Kiểm thử tích hợp:** kiểm tra đặt lịch, sức chứa khung giờ và hủy lịch.
 
 Đây là ứng dụng mẫu chạy trên một máy, không phải hệ thống y tế sẵn sàng triển khai thực tế. Hướng dẫn bên dưới giải thích cấu trúc, luồng xử lý, API và cách chạy.
@@ -99,6 +100,7 @@ Chỉ lịch chưa bắt đầu khám mới được hủy. Lịch đang `Servin
 - .NET 10 SDK.
 - Docker Desktop để chạy RabbitMQ bằng Compose, hoặc một RabbitMQ tương thích trên `localhost:5672`.
 - Internet cho font và SignalR JavaScript client được tải từ CDN trong giao diện.
+- Cấu hình tên đăng nhập và mật khẩu nhân viên qua biến môi trường trước khi chạy.
 
 Mở PowerShell tại thư mục repo. Khởi động broker:
 
@@ -116,10 +118,20 @@ RabbitMQ Management UI: `http://localhost:15672`
 Chạy ứng dụng:
 
 ```powershell
+$env:StaffAuth__Username = "staff"
+$securePassword = Read-Host "Nhap mat khau nhan vien (toi thieu 12 ky tu)" -AsSecureString
+$passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+try {
+ $env:StaffAuth__Password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
+} finally {
+ [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer)
+}
 dotnet run --project src\ClinicQueue.Api\ClinicQueue.Api.csproj
 ```
 
-Mở giao diện tại `http://localhost:5190`. Kiểm tra API và kết nối cơ sở dữ liệu tại `http://localhost:5190/health`.
+Mở giao diện bệnh nhân tại `http://localhost:5190`, bảng điều khiển nhân viên tại `http://localhost:5190/staff.html`. Kiểm tra API và kết nối cơ sở dữ liệu tại `http://localhost:5190/health`.
+
+Tài khoản nhân viên lấy từ `StaffAuth__Username` và `StaffAuth__Password`; mật khẩu phải dài ít nhất 12 ký tự. Không ghi mật khẩu vào source control. Môi trường triển khai cần cấp các giá trị này bằng secret manager và chạy qua HTTPS. Mã truy cập lịch dùng ASP.NET Core Data Protection; khi triển khai, cần giữ an toàn và duy trì key ring để các mã đã cấp tiếp tục hợp lệ sau khi ứng dụng khởi động lại.
 
 Tắt RabbitMQ khi không dùng:
 
@@ -138,13 +150,20 @@ Các endpoint dùng trực tiếp ở root, không có tiền tố `/api`.
 | `GET` | `/doctors?search=` | Danh sách bác sĩ; tìm theo tên hoặc chuyên khoa |
 | `GET` | `/doctors/{doctorId}/slots?date=yyyy-MM-dd` | Khung giờ tương lai của bác sĩ trong ngày |
 | `POST` | `/appointments` | Tạo lịch, giữ chỗ và xếp yêu cầu cấp số |
-| `GET` | `/appointments/{appointmentId}` | Tra cứu một lịch hẹn |
-| `DELETE` | `/appointments/{appointmentId}` | Hủy lịch chưa bắt đầu khám |
+| `GET` | `/appointments/{appointmentId}` | Tra cứu lịch (cần header `X-Appointment-Access-Token`) |
+| `DELETE` | `/appointments/{appointmentId}` | Hủy lịch (cần header `X-Appointment-Access-Token`) |
 | `GET` | `/queues/{doctorId}?date=yyyy-MM-dd` | Số đang phục vụ và danh sách số đang chờ |
-| `POST` | `/queues/{doctorId}/next?date=yyyy-MM-dd` | Gọi lượt chờ kế tiếp |
+| `POST` | `/staff/login` | Đăng nhập nhân viên; đặt cookie phiên, giới hạn 5 lần/phút/IP |
+| `GET` | `/staff/session` | Kiểm tra phiên đăng nhập nhân viên |
+| `POST` | `/staff/logout` | Đăng xuất nhân viên |
+| `GET` | `/staff/queues/{doctorId}?date=yyyy-MM-dd` | Hàng đợi chi tiết, chỉ dành cho nhân viên đã đăng nhập |
+| `POST` | `/queues/{doctorId}/next?date=yyyy-MM-dd` | Gọi lượt chờ kế tiếp; cần phiên nhân viên |
+| `POST` | `/queues/{doctorId}/complete?date=yyyy-MM-dd` | Kết thúc lượt đang khám; cần phiên nhân viên |
 | `GET` | `/health` | Kiểm tra kết nối cơ sở dữ liệu |
 
 `date` là tùy chọn ở các endpoint hàng đợi/khung giờ; mặc định là ngày hiện tại theo giờ local của máy chạy API. Dữ liệu giờ khám mẫu bắt đầu từ ngày kế tiếp.
+
+Các API công khai chỉ cho phép đặt lịch, xem bác sĩ/khung giờ và theo dõi thông tin hàng đợi đã được giới hạn. API xem chi tiết/hủy lịch yêu cầu mã truy cập riêng; API có thông tin bệnh nhân và thao tác vận hành yêu cầu phiên nhân viên.
 
 ### Đặt lịch
 
@@ -179,14 +198,16 @@ $appointment = Invoke-RestMethod -Method Post `
 $appointment
 ```
 
-Tạo lịch thành công trả `202 Accepted`; ban đầu `status` thường là `PendingNumber`, sau đó worker chuyển sang `Waiting` khi RabbitMQ hoạt động. Dữ liệu không hợp lệ trả `400`, không tìm thấy khung giờ trả `404`, khung giờ hết chỗ hoặc đã qua trả `409`.
+Tạo lịch thành công trả `202 Accepted` với đối tượng `appointment` và `accessToken`. Giao diện hiển thị cả mã lịch và mã truy cập; hãy giữ riêng tư mã truy cập vì nó cho phép xem/hủy lịch. Ban đầu `appointment.status` thường là `PendingNumber`, sau đó worker chuyển sang `Waiting` khi RabbitMQ hoạt động. Dữ liệu không hợp lệ trả `400`, không tìm thấy khung giờ trả `404`, khung giờ hết chỗ hoặc đã qua trả `409`.
+
+Nhân viên đăng nhập tại `/staff.html`. Bảng này hiển thị tên và số điện thoại của bệnh nhân đang chờ, đồng thời có thao tác gọi lượt và kết thúc lượt khám. Các API vận hành trả `401 Unauthorized` nếu chưa đăng nhập.
 
 ## Realtime với SignalR
 
 Hub nằm tại `/hubs/queue` và cung cấp các phương thức:
 
 - `JoinDoctorQueue(doctorId, date)`: theo dõi hàng đợi của bác sĩ trong ngày.
-- `WatchAppointment(appointmentId)`: nhận cập nhật của một lịch hẹn.
+- `WatchAppointment(appointmentId, accessToken)`: nhận cập nhật riêng của lịch khi cung cấp đúng mã truy cập.
 
 Client nhận event `QueueUpdated`. Thông tin gửi đến group bác sĩ gồm số thứ tự, số đang phục vụ, số đang chờ và trạng thái; thông tin gửi riêng đến group lịch hẹn kèm mã lịch. Giao diện dùng SignalR để cập nhật, đồng thời đọc lại lịch từ API để tránh bỏ lỡ event đến trước khi client tham gia group.
 
@@ -203,13 +224,15 @@ Các kiểm thử hiện có bao gồm:
 - Đặt lịch làm giảm một chỗ; hủy lịch trả lại chỗ.
 - Từ chối yêu cầu thiếu tên bệnh nhân.
 - Từ chối lượt đặt vượt quá sức chứa với `409 Conflict`.
+- Kết thúc lượt đang khám và từ chối khi không có lượt hiện hành.
+- Bảo vệ API nhân viên bằng phiên đăng nhập và giới hạn truy cập lịch bằng mã riêng.
 
 Test dùng SQLite tạm, không cần RabbitMQ. RabbitMQ worker và luồng SignalR end-to-end cần được kiểm tra thêm khi broker đang chạy.
 
 ## Giới hạn và lưu ý triển khai
 
-- Đây là bản demo chưa có đăng nhập, phân quyền bác sĩ hoặc xác minh bệnh nhân. Không dùng dữ liệu bệnh nhân thật.
-- Tên và số điện thoại được lưu trong SQLite; endpoint tra cứu lịch chưa có cơ chế xác thực quyền truy cập.
+- Đây là bản demo có một tài khoản nhân viên cấu hình khi chạy; chưa có quản lý nhiều tài khoản, phân quyền theo bác sĩ hoặc xác minh bệnh nhân bằng SMS/email. Cần đánh giá thêm trước khi dùng dữ liệu thật.
+- Tên và số điện thoại được lưu trong SQLite. Bảo vệ key ring Data Protection và tài khoản nhân viên; dùng HTTPS và secret manager khi triển khai.
 - SQLite và `EnsureCreated` phù hợp cho chạy thử một máy. Triển khai nhiều instance cần database dùng chung, migrations, kiểm soát cạnh tranh cấp số và backup.
 - Outbox/RabbitMQ hỗ trợ gửi lại message; consumer và client cần chấp nhận event lặp.
 - Cấu hình RabbitMQ trong `appsettings.json` và `compose.yaml` chỉ dành cho local. Cần chuyển credential sang secret/environment config khi triển khai.

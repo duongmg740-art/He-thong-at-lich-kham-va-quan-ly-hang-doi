@@ -18,7 +18,7 @@
       <a href="/">Đặt lịch</a>
       <a class="active" href="/staff.html">Bảng nhân viên</a>
     </nav>
-    <a class="hotline" href="/">Quay lại trang chủ</a>
+    <button class="secondary-button staff-logout" id="staff-logout" type="button" hidden>Đăng xuất</button>
   </header>
 
   <main class="staff-main">
@@ -28,7 +28,21 @@
       <p>Theo dõi bệnh nhân, gọi lượt tiếp theo và kết thúc lượt khám đang phục vụ.</p>
     </section>
 
-    <section class="staff-panel panel">
+    <section class="staff-login-panel panel" id="staff-login">
+      <div class="section-heading">
+        <div><span class="step-label">ĐĂNG NHẬP AN TOÀN</span><h2>Tài khoản nhân viên</h2></div>
+      </div>
+      <form id="staff-login-form">
+        <label for="staff-username">Tên đăng nhập</label>
+        <input id="staff-username" name="username" autocomplete="username" required>
+        <label for="staff-password">Mật khẩu</label>
+        <input id="staff-password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary-button" type="submit">Đăng nhập</button>
+        <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="staff-panel panel" id="staff-dashboard" hidden>
       <div class="section-heading">
         <div><span class="step-label">HÀNG ĐỢI PHÒNG KHÁM</span><h2>Chọn bác sĩ và ngày làm việc</h2></div>
       </div>

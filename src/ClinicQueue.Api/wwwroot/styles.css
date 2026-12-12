@@ -135,6 +135,9 @@ input::placeholder { color: #a4afac; }
 .staff-intro { margin: 0 0 24px; }
 .staff-intro h1 { margin: 8px 0; font-size: 34px; }
 .staff-intro p { color: var(--muted); font-size: 13px; }
+.staff-login-panel { max-width: 460px; margin: 0 auto 32px; padding: 26px 30px; }
+.staff-login-panel .primary-button { margin-top: 20px; }
+.staff-logout { min-height: 36px; }
 .staff-panel { margin-bottom: 30px; padding: 26px 30px; }
 .staff-toolbar { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 14px; align-items: end; }
 .staff-toolbar label { margin-top: 0; }

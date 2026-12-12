@@ -1,6 +1,7 @@
 using ClinicQueue.Api.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -16,6 +17,12 @@ public sealed class ClinicApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["StaffAuth:Username"] = "test-staff",
+                ["StaffAuth:Password"] = "test-password"
+            }));
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<ClinicDbContext>();

@@ -25,7 +25,8 @@ queueDateInput.value = localDate(today);
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
-  const data = response.status === 204 ? null : await response.json();
+  const body = response.status === 204 ? "" : await response.text();
+  const data = body ? JSON.parse(body) : null;
   if (!response.ok) {
     throw new Error(data?.message || "Không thể hoàn tất yêu cầu. Vui lòng thử lại.");
   }
@@ -158,8 +159,10 @@ function showAppointmentNumber(appointment) {
   }
 }
 
-async function refreshAppointment(appointmentId) {
-  const appointment = await requestJson(`/appointments/${appointmentId}`);
+async function refreshAppointment(appointmentId, accessToken) {
+  const appointment = await requestJson(`/appointments/${appointmentId}`, {
+    headers: { "X-Appointment-Access-Token": accessToken }
+  });
   showAppointmentNumber(appointment);
   return appointment;
 }
@@ -209,7 +212,10 @@ lookupForm.addEventListener("submit", async (event) => {
   showLookupMessage("");
   try {
     const appointmentId = lookupForm.elements.appointmentId.value.trim();
-    const appointment = await requestJson(`/appointments/${encodeURIComponent(appointmentId)}`);
+    const accessToken = lookupForm.elements.accessToken.value.trim();
+    const appointment = await requestJson(`/appointments/${encodeURIComponent(appointmentId)}`, {
+      headers: { "X-Appointment-Access-Token": accessToken }
+    });
     renderLookupAppointment(appointment);
     showLookupMessage("Đã tìm thấy lịch hẹn.");
   } catch (error) {
@@ -221,10 +227,15 @@ document.querySelector("#cancel-appointment").addEventListener("click", async (e
   const button = event.currentTarget;
   button.disabled = true;
   try {
-    await requestJson(`/appointments/${encodeURIComponent(lookedUpAppointmentId)}`, { method: "DELETE" });
+    const accessToken = lookupForm.elements.accessToken.value.trim();
+    await requestJson(`/appointments/${encodeURIComponent(lookedUpAppointmentId)}`, {
+      method: "DELETE",
+      headers: { "X-Appointment-Access-Token": accessToken }
+    });
     document.querySelector("#lookup-details").textContent = "Lịch hẹn đã được hủy.";
     button.hidden = true;
     showLookupMessage("Đã hủy lịch hẹn.");
+    await loadSlots();
   } catch (error) {
     showLookupMessage(error.message, true);
   } finally {
@@ -248,7 +259,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   button.textContent = "Đang gửi yêu cầu...";
   try {
-    const appointment = await requestJson("/appointments", {
+    const created = await requestJson("/appointments", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -257,11 +268,14 @@ form.addEventListener("submit", async (event) => {
         slotId: Number(form.elements.slotId.value)
       })
     });
+    const appointment = created.appointment;
 
     appointmentResult.hidden = false;
     appointmentResult.dataset.appointmentId = appointment.id;
     document.querySelector("#appointment-id").textContent = appointment.id;
+    document.querySelector("#appointment-access-token").textContent = created.accessToken;
     lookupForm.elements.appointmentId.value = appointment.id;
+    lookupForm.elements.accessToken.value = created.accessToken;
     document.querySelector("#appointment-details").textContent =
       `${appointment.doctorName} · ${new Date(appointment.startsAt).toLocaleString("vi-VN")}`;
     showAppointmentNumber(appointment);
@@ -269,12 +283,13 @@ form.addEventListener("submit", async (event) => {
     appointmentResult.scrollIntoView({ behavior: "smooth", block: "center" });
     if (appointmentPoll) clearInterval(appointmentPoll);
     if (window.signalR && signalConnection?.state === signalR.HubConnectionState.Connected) {
-      await signalConnection.invoke("WatchAppointment", appointment.id);
+      await signalConnection.invoke("WatchAppointment", appointment.id, created.accessToken);
     }
-    const currentAppointment = await refreshAppointment(appointment.id);
+    const currentAppointment = await refreshAppointment(appointment.id, created.accessToken);
     if (currentAppointment.status === "PendingNumber") {
       appointmentPoll = setInterval(() => {
-        refreshAppointment(appointment.id).catch((error) => showMessage(error.message, true));
+        refreshAppointment(appointment.id, created.accessToken)
+          .catch((error) => showMessage(error.message, true));
       }, 3000);
     }
     await loadSlots();

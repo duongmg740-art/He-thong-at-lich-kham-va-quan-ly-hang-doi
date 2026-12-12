@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using ClinicQueue.Api.Contracts;
 using ClinicQueue.Api.Data;
 using ClinicQueue.Api.Models;
+using ClinicQueue.Api.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,11 +30,18 @@ public sealed class AppointmentApiTests
             slot.Id));
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-        var appointment = await response.Content.ReadFromJsonAsync<AppointmentResponse>();
-        Assert.NotNull(appointment);
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+        var appointment = created.Appointment;
         Assert.Equal(AppointmentStatuses.PendingNumber, appointment.Status);
 
         var lookup = await client.GetAsync($"/appointments/{appointment.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, lookup.StatusCode);
+
+        lookup = await GetAppointmentAsync(client, appointment.Id, "invalid-access-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, lookup.StatusCode);
+
+        lookup = await GetAppointmentAsync(client, appointment.Id, created.AccessToken);
         Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
 
         var bookedSlots = await client.GetFromJsonAsync<List<SlotResponse>>(
@@ -40,7 +49,16 @@ public sealed class AppointmentApiTests
         Assert.NotNull(bookedSlots);
         Assert.Equal(originalAvailableCount - 1, bookedSlots[0].AvailableCount);
 
-        var cancellation = await client.DeleteAsync($"/appointments/{appointment.Id}");
+        var unauthorizedCancellation = await client.DeleteAsync($"/appointments/{appointment.Id}");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorizedCancellation.StatusCode);
+
+        var invalidCancellation = await DeleteAppointmentAsync(
+            client,
+            appointment.Id,
+            "invalid-access-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, invalidCancellation.StatusCode);
+
+        var cancellation = await DeleteAppointmentAsync(client, appointment.Id, created.AccessToken);
         Assert.Equal(HttpStatusCode.NoContent, cancellation.StatusCode);
 
         var availableSlots = await client.GetFromJsonAsync<List<SlotResponse>>(
@@ -76,7 +94,7 @@ public sealed class AppointmentApiTests
         Assert.NotNull(slots);
         var slot = slots[0];
 
-        var appointments = new List<Guid>();
+        var appointments = new List<AppointmentCreatedResponse>();
         for (var index = 0; index < slot.Capacity; index++)
         {
             var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
@@ -84,9 +102,9 @@ public sealed class AppointmentApiTests
                 "0900000000",
                 slot.Id));
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-            var appointment = await response.Content.ReadFromJsonAsync<AppointmentResponse>();
+            var appointment = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
             Assert.NotNull(appointment);
-            appointments.Add(appointment.Id);
+            appointments.Add(appointment);
         }
 
         var overflow = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
@@ -95,9 +113,9 @@ public sealed class AppointmentApiTests
             slot.Id));
 
         Assert.Equal(HttpStatusCode.Conflict, overflow.StatusCode);
-        foreach (var appointmentId in appointments)
+        foreach (var appointment in appointments)
         {
-            await client.DeleteAsync($"/appointments/{appointmentId}");
+            await DeleteAppointmentAsync(client, appointment.Appointment.Id, appointment.AccessToken);
         }
     }
 
@@ -115,8 +133,9 @@ public sealed class AppointmentApiTests
             "Bệnh nhân đang khám",
             "0900000000",
             slots[0].Id));
-        var appointment = await booking.Content.ReadFromJsonAsync<AppointmentResponse>();
-        Assert.NotNull(appointment);
+        var created = await booking.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+        var appointment = created.Appointment;
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -133,6 +152,7 @@ public sealed class AppointmentApiTests
             await db.SaveChangesAsync();
         }
 
+        await LoginAsStaffAsync(client);
         var response = await client.PostAsync(
             $"/queues/1/complete?date={date:yyyy-MM-dd}",
             content: null);
@@ -150,6 +170,7 @@ public sealed class AppointmentApiTests
         using var factory = new ClinicApiFactory();
         using var client = factory.CreateClient();
         var date = DateOnly.FromDateTime(DateTime.Today);
+        await LoginAsStaffAsync(client);
 
         var response = await client.PostAsync(
             $"/queues/1/complete?date={date:yyyy-MM-dd}",
@@ -171,8 +192,9 @@ public sealed class AppointmentApiTests
             "Bệnh nhân chờ khám",
             "0900000000",
             slots[0].Id));
-        var appointment = await booking.Content.ReadFromJsonAsync<AppointmentResponse>();
-        Assert.NotNull(appointment);
+        var created = await booking.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+        var appointment = created.Appointment;
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -183,6 +205,9 @@ public sealed class AppointmentApiTests
             await db.SaveChangesAsync();
         }
 
+        var unauthorized = await client.GetAsync($"/staff/queues/1?date={date:yyyy-MM-dd}");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        await LoginAsStaffAsync(client);
         var queue = await client.GetFromJsonAsync<StaffQueueResponse>(
             $"/staff/queues/1?date={date:yyyy-MM-dd}");
 
@@ -191,5 +216,71 @@ public sealed class AppointmentApiTests
         Assert.Equal(appointment.Id, waiting.AppointmentId);
         Assert.Equal("Bệnh nhân chờ khám", waiting.PatientName);
         Assert.Equal("0900000000", waiting.Phone);
+    }
+
+    [Fact]
+    public async Task Staff_operations_require_a_valid_login_and_cookie_session()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+
+        var unauthorized = await client.GetAsync("/staff/queues/1");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        var unauthorizedCall = await client.PostAsync("/queues/1/next", content: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorizedCall.StatusCode);
+
+        var invalidLogin = await client.PostAsJsonAsync(
+            "/staff/login",
+            new StaffLoginRequest("test-staff", "incorrect"));
+        Assert.Equal(HttpStatusCode.Unauthorized, invalidLogin.StatusCode);
+
+        await LoginAsStaffAsync(client);
+        var authorized = await client.GetAsync("/staff/queues/1");
+        Assert.Equal(HttpStatusCode.OK, authorized.StatusCode);
+
+        var logout = await client.PostAsync("/staff/logout", content: null);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        var afterLogout = await client.GetAsync("/staff/queues/1");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
+    }
+
+    [Fact]
+    public void Appointment_access_tokens_are_bound_to_their_appointment()
+    {
+        var tokens = new AppointmentAccessTokenService(new EphemeralDataProtectionProvider());
+        var appointmentId = Guid.NewGuid();
+        var token = tokens.Create(appointmentId);
+
+        Assert.True(tokens.IsValid(appointmentId, token));
+        Assert.False(tokens.IsValid(Guid.NewGuid(), token));
+        Assert.False(tokens.IsValid(appointmentId, $"{token}tampered"));
+    }
+
+    private static async Task LoginAsStaffAsync(HttpClient client)
+    {
+        var response = await client.PostAsJsonAsync(
+            "/staff/login",
+            new StaffLoginRequest("test-staff", "test-password"));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    private static async Task<HttpResponseMessage> GetAppointmentAsync(
+        HttpClient client,
+        Guid appointmentId,
+        string accessToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/appointments/{appointmentId}");
+        request.Headers.Add("X-Appointment-Access-Token", accessToken);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> DeleteAppointmentAsync(
+        HttpClient client,
+        Guid appointmentId,
+        string accessToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/appointments/{appointmentId}");
+        request.Headers.Add("X-Appointment-Access-Token", accessToken);
+        return await client.SendAsync(request);
     }
 }

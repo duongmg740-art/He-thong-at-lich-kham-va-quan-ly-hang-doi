@@ -4,6 +4,11 @@ const message = document.querySelector("#staff-message");
 const queueList = document.querySelector("#staff-queue-list");
 const callNextButton = document.querySelector("#call-next");
 const completeButton = document.querySelector("#complete-current");
+const loginPanel = document.querySelector("#staff-login");
+const dashboard = document.querySelector("#staff-dashboard");
+const logoutButton = document.querySelector("#staff-logout");
+const loginForm = document.querySelector("#staff-login-form");
+const loginMessage = document.querySelector("#login-message");
 
 const today = new Date();
 const localDate = (date) => {
@@ -14,9 +19,12 @@ dateInput.value = localDate(today);
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
-  const data = response.status === 204 ? null : await response.json();
+  const body = response.status === 204 ? "" : await response.text();
+  const data = body ? JSON.parse(body) : null;
   if (!response.ok) {
-    throw new Error(data?.message || "Không thể hoàn tất yêu cầu. Vui lòng thử lại.");
+    const error = new Error(data?.message || "Không thể hoàn tất yêu cầu. Vui lòng thử lại.");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -24,6 +32,17 @@ async function requestJson(url, options) {
 function showMessage(text, isError = false) {
   message.textContent = text;
   message.classList.toggle("error", isError);
+}
+
+function showLoginMessage(text, isError = false) {
+  loginMessage.textContent = text;
+  loginMessage.classList.toggle("error", isError);
+}
+
+function setAuthenticated(isAuthenticated) {
+  loginPanel.hidden = isAuthenticated;
+  dashboard.hidden = !isAuthenticated;
+  logoutButton.hidden = !isAuthenticated;
 }
 
 function renderWaitingList(waiting) {
@@ -90,6 +109,19 @@ async function loadDoctors() {
   }
 }
 
+async function checkSession() {
+  try {
+    await requestJson("/staff/session");
+    setAuthenticated(true);
+    await loadDoctors();
+  } catch (error) {
+    setAuthenticated(false);
+    if (error.status !== 401) {
+      showLoginMessage(error.message, true);
+    }
+  }
+}
+
 async function performQueueAction(action) {
   const doctorId = doctorSelect.value;
   if (!doctorId) {
@@ -124,4 +156,42 @@ dateInput.addEventListener("change", () => {
 callNextButton.addEventListener("click", () => performQueueAction("next"));
 completeButton.addEventListener("click", () => performQueueAction("complete"));
 
-loadDoctors().catch((error) => showMessage(error.message, true));
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submitButton = loginForm.querySelector("button[type=submit]");
+  submitButton.disabled = true;
+  showLoginMessage("");
+  try {
+    await requestJson("/staff/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: loginForm.elements.username.value,
+        password: loginForm.elements.password.value
+      })
+    });
+    loginForm.elements.password.value = "";
+    setAuthenticated(true);
+    try {
+      await loadDoctors();
+    } catch (error) {
+      showMessage(error.message, true);
+    }
+  } catch (error) {
+    showLoginMessage(error.message, true);
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  try {
+    await requestJson("/staff/logout", { method: "POST" });
+    setAuthenticated(false);
+    showLoginMessage("Bạn đã đăng xuất.");
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+});
+
+checkSession();

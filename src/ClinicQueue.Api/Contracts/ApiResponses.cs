@@ -27,6 +27,10 @@ public sealed record AppointmentResponse(
     string Status,
     DateTime CreatedAt);
 
+public sealed record AppointmentCreatedResponse(
+    AppointmentResponse Appointment,
+    string AccessToken);
+
 public sealed record QueueItemResponse(
     int? QueueNumber,
     DateTime StartsAt,
