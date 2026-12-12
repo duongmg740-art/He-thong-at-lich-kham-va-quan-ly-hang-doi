@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using ClinicQueue.Api.Contracts;
+using ClinicQueue.Api.Data;
 using ClinicQueue.Api.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClinicQueue.Api.Tests;
 
@@ -93,5 +96,62 @@ public sealed class AppointmentApiTests
         {
             await client.DeleteAsync($"/appointments/{appointmentId}");
         }
+    }
+
+    [Fact]
+    public async Task Completing_current_visit_marks_it_completed_without_a_next_patient()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+
+        var booking = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            "Bệnh nhân đang khám",
+            "0900000000",
+            slots[0].Id));
+        var appointment = await booking.Content.ReadFromJsonAsync<AppointmentResponse>();
+        Assert.NotNull(appointment);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+            var entity = await db.Appointments.SingleAsync(item => item.Id == appointment.Id);
+            entity.Status = AppointmentStatuses.Serving;
+            entity.QueueNumber = 1;
+            db.DoctorQueues.Add(new DoctorQueue
+            {
+                DoctorId = 1,
+                QueueDate = date.ToDateTime(TimeOnly.MinValue),
+                CurrentServingNumber = 1
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await client.PostAsync(
+            $"/queues/1/complete?date={date:yyyy-MM-dd}",
+            content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var completed = await response.Content.ReadFromJsonAsync<AppointmentResponse>();
+        Assert.NotNull(completed);
+        Assert.Equal(appointment.Id, completed.Id);
+        Assert.Equal(AppointmentStatuses.Completed, completed.Status);
+    }
+
+    [Fact]
+    public async Task Completing_visit_conflicts_when_no_visit_is_being_served()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today);
+
+        var response = await client.PostAsync(
+            $"/queues/1/complete?date={date:yyyy-MM-dd}",
+            content: null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 }

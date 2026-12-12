@@ -65,6 +65,7 @@ public static class ApiEndpoints
         app.MapGet("/appointments/{appointmentId:guid}", GetAppointmentAsync);
         app.MapGet("/queues/{doctorId:int}", GetQueueAsync);
         app.MapPost("/queues/{doctorId:int}/next", ServeNextAsync);
+        app.MapPost("/queues/{doctorId:int}/complete", CompleteCurrentAsync);
         app.MapGet("/health", async (ClinicDbContext db, CancellationToken cancellationToken) =>
         {
             var databaseReady = await db.Database.CanConnectAsync(cancellationToken);
@@ -298,6 +299,41 @@ public static class ApiEndpoints
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Results.Ok(ToResponse(next));
+    }
+
+    private static async Task<IResult> CompleteCurrentAsync(
+        int doctorId,
+        DateOnly? date,
+        ClinicDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var queueDate = (date ?? DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MinValue);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var current = await db.Appointments
+            .Include(item => item.Doctor)
+            .Include(item => item.Slot)
+            .FirstOrDefaultAsync(item =>
+                item.DoctorId == doctorId &&
+                item.Slot.StartsAt >= queueDate &&
+                item.Slot.StartsAt < queueDate.AddDays(1) &&
+                item.Status == AppointmentStatuses.Serving, cancellationToken);
+
+        if (current is null)
+        {
+            var doctorExists = await db.Doctors.AnyAsync(item => item.Id == doctorId, cancellationToken);
+            return doctorExists
+                ? Results.Conflict(new { message = "Hiện không có lượt khám đang phục vụ." })
+                : Results.NotFound(new { message = "Không tìm thấy bác sĩ." });
+        }
+
+        current.Status = AppointmentStatuses.Completed;
+        await db.SaveChangesAsync(cancellationToken);
+        db.OutboxMessages.Add(await CreateQueueUpdateAsync(current, db, cancellationToken));
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return Results.Ok(ToResponse(current));
     }
 
     private static async Task<OutboxMessage> CreateQueueUpdateAsync(
