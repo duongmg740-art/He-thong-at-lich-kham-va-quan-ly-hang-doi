@@ -6,8 +6,12 @@ const queueDoctorSelect = document.querySelector("#queue-doctor");
 const queueDateInput = document.querySelector("#queue-date");
 const message = document.querySelector("#form-message");
 const appointmentResult = document.querySelector("#appointment-result");
+const lookupForm = document.querySelector("#lookup-form");
+const lookupMessage = document.querySelector("#lookup-message");
+const lookupResult = document.querySelector("#lookup-result");
 let signalConnection;
 let appointmentPoll;
+let lookedUpAppointmentId;
 
 const today = new Date();
 const localDate = (date) => {
@@ -160,6 +164,20 @@ async function refreshAppointment(appointmentId) {
   return appointment;
 }
 
+function showLookupMessage(text, isError = false) {
+  lookupMessage.textContent = text;
+  lookupMessage.classList.toggle("error", isError);
+}
+
+function renderLookupAppointment(appointment) {
+  lookedUpAppointmentId = appointment.id;
+  lookupResult.hidden = false;
+  document.querySelector("#lookup-details").textContent =
+    `${appointment.doctorName} · ${new Date(appointment.startsAt).toLocaleString("vi-VN")} · ${statusLabel(appointment.status)}`;
+  document.querySelector("#cancel-appointment").hidden =
+    ["Cancelled", "Completed"].includes(appointment.status);
+}
+
 function startSignalR() {
   if (!window.signalR) return;
   signalConnection = new signalR.HubConnectionBuilder()
@@ -185,6 +203,35 @@ function startSignalR() {
 
 doctorSelect.addEventListener("change", () => loadSlots().catch((error) => showMessage(error.message, true)));
 dateInput.addEventListener("change", () => loadSlots().catch((error) => showMessage(error.message, true)));
+lookupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  lookupResult.hidden = true;
+  showLookupMessage("");
+  try {
+    const appointmentId = lookupForm.elements.appointmentId.value.trim();
+    const appointment = await requestJson(`/appointments/${encodeURIComponent(appointmentId)}`);
+    renderLookupAppointment(appointment);
+    showLookupMessage("Đã tìm thấy lịch hẹn.");
+  } catch (error) {
+    showLookupMessage(error.message, true);
+  }
+});
+
+document.querySelector("#cancel-appointment").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await requestJson(`/appointments/${encodeURIComponent(lookedUpAppointmentId)}`, { method: "DELETE" });
+    document.querySelector("#lookup-details").textContent = "Lịch hẹn đã được hủy.";
+    button.hidden = true;
+    showLookupMessage("Đã hủy lịch hẹn.");
+  } catch (error) {
+    showLookupMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 queueDoctorSelect.addEventListener("change", () => {
   joinSelectedQueue().catch((error) => console.error("Could not join queue:", error));
   loadQueue().catch((error) => showMessage(error.message, true));
@@ -213,6 +260,8 @@ form.addEventListener("submit", async (event) => {
 
     appointmentResult.hidden = false;
     appointmentResult.dataset.appointmentId = appointment.id;
+    document.querySelector("#appointment-id").textContent = appointment.id;
+    lookupForm.elements.appointmentId.value = appointment.id;
     document.querySelector("#appointment-details").textContent =
       `${appointment.doctorName} · ${new Date(appointment.startsAt).toLocaleString("vi-VN")}`;
     showAppointmentNumber(appointment);

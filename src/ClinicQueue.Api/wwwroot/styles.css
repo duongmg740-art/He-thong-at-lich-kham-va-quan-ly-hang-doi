@@ -117,6 +117,20 @@ input::placeholder { color: #a4afac; }
 .queue-ticket { float: right; min-width: 112px; margin: -42px 0 0; padding: 10px 14px; border-radius: 10px; background: #f3f8f5; }
 .queue-ticket strong { display: block; margin-top: 4px; color: var(--green); font: 800 21px Manrope, sans-serif; text-align: center; }
 .ticket-help { margin: 6px 0 0 !important; }
+.appointment-reference { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.appointment-reference span { color: #91a09c; font-size: 9px; font-weight: 700; letter-spacing: .8px; }
+.appointment-reference code { color: var(--green); font-size: 11px; overflow-wrap: anywhere; }
+.appointment-lookup { margin: 0 0 28px; padding: 24px 28px; }
+.appointment-lookup .section-heading { margin-bottom: 12px; }
+.lookup-row { display: flex; gap: 10px; }
+.lookup-row input { flex: 1; min-width: 0; }
+.secondary-button, .danger-button { min-height: 42px; padding: 0 18px; border: 0; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.secondary-button { color: white; background: var(--green); }
+.danger-button { color: #a9362b; background: #fff0ee; }
+.secondary-button:disabled, .danger-button:disabled { opacity: .6; cursor: wait; }
+.lookup-result { margin-top: 16px; padding: 15px; border-radius: 10px; background: #f3f8f5; }
+.lookup-result[hidden] { display: none; }
+.lookup-result p { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.6; }
 footer { max-width: 1160px; margin: 14px auto 0; padding: 20px 24px 27px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); color: #95a29e; font-size: 10px; }
 .brand.small { color: var(--ink); font-size: 15px; letter-spacing: -.7px; }
 .brand.small .brand-mark { width: 23px; height: 23px; border-radius: 7px; font-size: 17px; }
@@ -133,6 +147,7 @@ footer { max-width: 1160px; margin: 14px auto 0; padding: 20px 24px 27px; displa
   .content-grid { grid-template-columns: 1fr; gap: 16px; margin-top: 18px; }
   .booking-panel, .tracking-panel { padding: 22px 19px; }
   .queue-ticket { float: none; width: max-content; margin: 12px 0; }
+  .appointment-lookup { padding: 22px 19px; }
   footer { padding: 18px 20px 24px; gap: 12px; flex-wrap: wrap; }
   footer > span:nth-child(2) { display: none; }
 }

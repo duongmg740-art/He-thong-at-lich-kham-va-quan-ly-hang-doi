@@ -32,6 +32,9 @@ public sealed class AppointmentApiTests
         Assert.NotNull(appointment);
         Assert.Equal(AppointmentStatuses.PendingNumber, appointment.Status);
 
+        var lookup = await client.GetAsync($"/appointments/{appointment.Id}");
+        Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
+
         var bookedSlots = await client.GetFromJsonAsync<List<SlotResponse>>(
             $"/doctors/1/slots?date={date:yyyy-MM-dd}");
         Assert.NotNull(bookedSlots);
