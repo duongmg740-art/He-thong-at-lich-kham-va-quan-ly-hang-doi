@@ -131,6 +131,28 @@ input::placeholder { color: #a4afac; }
 .lookup-result { margin-top: 16px; padding: 15px; border-radius: 10px; background: #f3f8f5; }
 .lookup-result[hidden] { display: none; }
 .lookup-result p { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.6; }
+.staff-main { padding-top: 42px; }
+.staff-intro { margin: 0 0 24px; }
+.staff-intro h1 { margin: 8px 0; font-size: 34px; }
+.staff-intro p { color: var(--muted); font-size: 13px; }
+.staff-panel { margin-bottom: 30px; padding: 26px 30px; }
+.staff-toolbar { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 14px; align-items: end; }
+.staff-toolbar label { margin-top: 0; }
+.staff-toolbar .secondary-button { margin-bottom: 0; }
+.staff-current { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin: 24px 0; padding: 20px; border-radius: 12px; background: #f3f8f5; }
+.staff-current > div:first-child > span, .staff-current > div:first-child > strong { display: block; }
+.staff-current > div:first-child > strong { margin-top: 5px; color: var(--green); font: 800 30px Manrope, sans-serif; }
+.staff-current p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.staff-actions { display: flex; gap: 10px; }
+.staff-actions .primary-button { width: auto; margin: 0; padding: 0 17px; }
+.staff-actions .danger-button { min-height: 44px; }
+.staff-waiting h2 { margin-bottom: 14px; }
+.staff-waiting h2 span { display: inline-grid; min-width: 24px; height: 24px; margin-left: 5px; place-items: center; border-radius: 12px; color: var(--green); background: var(--mint); font-size: 11px; vertical-align: 2px; }
+.staff-queue-list { display: grid; gap: 8px; }
+.staff-queue-entry { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.staff-queue-entry > div > strong, .staff-queue-entry small { display: block; }
+.staff-queue-entry > div > strong { font-size: 12px; }
+.staff-queue-entry small, .staff-appointment-time { margin-top: 4px; color: var(--muted); font-size: 10px; }
 footer { max-width: 1160px; margin: 14px auto 0; padding: 20px 24px 27px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); color: #95a29e; font-size: 10px; }
 .brand.small { color: var(--ink); font-size: 15px; letter-spacing: -.7px; }
 .brand.small .brand-mark { width: 23px; height: 23px; border-radius: 7px; font-size: 17px; }
@@ -148,6 +170,11 @@ footer { max-width: 1160px; margin: 14px auto 0; padding: 20px 24px 27px; displa
   .booking-panel, .tracking-panel { padding: 22px 19px; }
   .queue-ticket { float: none; width: max-content; margin: 12px 0; }
   .appointment-lookup { padding: 22px 19px; }
+  .staff-main { padding-top: 28px; }
+  .staff-panel { padding: 22px 19px; }
+  .staff-toolbar { grid-template-columns: 1fr; gap: 5px; }
+  .staff-current, .staff-actions { align-items: stretch; flex-direction: column; }
+  .staff-actions .primary-button { width: 100%; }
   footer { padding: 18px 20px 24px; gap: 12px; flex-wrap: wrap; }
   footer > span:nth-child(2) { display: none; }
 }

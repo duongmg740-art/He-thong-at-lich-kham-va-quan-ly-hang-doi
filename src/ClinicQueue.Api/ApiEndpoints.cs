@@ -66,6 +66,7 @@ public static class ApiEndpoints
         app.MapGet("/queues/{doctorId:int}", GetQueueAsync);
         app.MapPost("/queues/{doctorId:int}/next", ServeNextAsync);
         app.MapPost("/queues/{doctorId:int}/complete", CompleteCurrentAsync);
+        app.MapGet("/staff/queues/{doctorId:int}", GetStaffQueueAsync);
         app.MapGet("/health", async (ClinicDbContext db, CancellationToken cancellationToken) =>
         {
             var databaseReady = await db.Database.CanConnectAsync(cancellationToken);
@@ -334,6 +335,52 @@ public static class ApiEndpoints
         await transaction.CommitAsync(cancellationToken);
 
         return Results.Ok(ToResponse(current));
+    }
+
+    private static async Task<IResult> GetStaffQueueAsync(
+        int doctorId,
+        DateOnly? date,
+        ClinicDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var doctor = await db.Doctors.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == doctorId, cancellationToken);
+        if (doctor is null)
+        {
+            return Results.NotFound(new { message = "Không tìm thấy bác sĩ." });
+        }
+
+        var queueDate = (date ?? DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MinValue);
+        var currentNumber = await db.DoctorQueues.AsNoTracking()
+            .Where(item => item.DoctorId == doctorId && item.QueueDate == queueDate)
+            .Select(item => item.CurrentServingNumber)
+            .FirstOrDefaultAsync(cancellationToken);
+        var appointments = await db.Appointments.AsNoTracking()
+            .Include(item => item.Slot)
+            .Where(item =>
+                item.DoctorId == doctorId &&
+                item.Slot.StartsAt >= queueDate &&
+                item.Slot.StartsAt < queueDate.AddDays(1) &&
+                (item.Status == AppointmentStatuses.Serving || item.Status == AppointmentStatuses.Waiting))
+            .OrderBy(item => item.QueueNumber)
+            .Select(item => new StaffQueueAppointmentResponse(
+                item.Id,
+                item.QueueNumber,
+                item.PatientName,
+                item.Phone,
+                item.Slot.StartsAt,
+                item.Status))
+            .ToListAsync(cancellationToken);
+
+        var serving = appointments.FirstOrDefault(item => item.Status == AppointmentStatuses.Serving);
+        var waiting = appointments.Where(item => item.Status == AppointmentStatuses.Waiting).ToList();
+        return Results.Ok(new StaffQueueResponse(
+            doctorId,
+            doctor.Name,
+            queueDate,
+            currentNumber,
+            serving,
+            waiting));
     }
 
     private static async Task<OutboxMessage> CreateQueueUpdateAsync(

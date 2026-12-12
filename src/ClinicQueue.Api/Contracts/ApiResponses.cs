@@ -39,3 +39,19 @@ public sealed record QueueResponse(
     int CurrentServingNumber,
     int WaitingCount,
     IReadOnlyList<QueueItemResponse> Waiting);
+
+public sealed record StaffQueueAppointmentResponse(
+    Guid AppointmentId,
+    int? QueueNumber,
+    string PatientName,
+    string Phone,
+    DateTime StartsAt,
+    string Status);
+
+public sealed record StaffQueueResponse(
+    int DoctorId,
+    string DoctorName,
+    DateTime Date,
+    int CurrentServingNumber,
+    StaffQueueAppointmentResponse? Serving,
+    IReadOnlyList<StaffQueueAppointmentResponse> Waiting);

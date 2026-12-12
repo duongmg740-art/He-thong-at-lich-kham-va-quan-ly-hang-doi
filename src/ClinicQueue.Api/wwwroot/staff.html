@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f8f7">
+  <title>An Tâm | Bảng điều khiển nhân viên</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/staff.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="An Tâm - Trang chủ">
+      <span class="brand-mark" aria-hidden="true">+</span>
+      <span>an tâm<span class="brand-dot">.</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Điều hướng chính">
+      <a href="/">Đặt lịch</a>
+      <a class="active" href="/staff.html">Bảng nhân viên</a>
+    </nav>
+    <a class="hotline" href="/">Quay lại trang chủ</a>
+  </header>
+
+  <main class="staff-main">
+    <section class="staff-intro">
+      <span class="step-label">KHU VỰC NHÂN VIÊN</span>
+      <h1>Quản lý hàng đợi</h1>
+      <p>Theo dõi bệnh nhân, gọi lượt tiếp theo và kết thúc lượt khám đang phục vụ.</p>
+    </section>
+
+    <section class="staff-panel panel">
+      <div class="section-heading">
+        <div><span class="step-label">HÀNG ĐỢI PHÒNG KHÁM</span><h2>Chọn bác sĩ và ngày làm việc</h2></div>
+      </div>
+      <div class="staff-toolbar">
+        <div>
+          <label for="staff-doctor">Bác sĩ</label>
+          <select id="staff-doctor" required><option value="">Đang tải bác sĩ...</option></select>
+        </div>
+        <div>
+          <label for="staff-date">Ngày khám</label>
+          <input id="staff-date" type="date" required>
+        </div>
+        <button class="secondary-button" id="refresh-queue" type="button">Tải hàng đợi</button>
+      </div>
+      <p class="form-message" id="staff-message" role="status" aria-live="polite"></p>
+
+      <div class="staff-current">
+        <div>
+          <span class="step-label">ĐANG PHỤC VỤ</span>
+          <strong id="staff-serving-number">—</strong>
+          <p id="staff-serving-patient">Chưa có bệnh nhân đang khám.</p>
+        </div>
+        <div class="staff-actions">
+          <button class="primary-button" id="call-next" type="button">Gọi lượt kế tiếp</button>
+          <button class="danger-button" id="complete-current" type="button" disabled>Kết thúc lượt khám</button>
+        </div>
+      </div>
+
+      <div class="staff-waiting">
+        <h2>Danh sách đang chờ <span id="staff-waiting-count">0</span></h2>
+        <div class="staff-queue-list" id="staff-queue-list">
+          <div class="empty-state">Chọn bác sĩ để tải hàng đợi.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span class="brand small"><span class="brand-mark">+</span><span>an tâm<span class="brand-dot">.</span></span></span>
+    <span>Bảng điều khiển dành cho nhân viên phòng khám.</span>
+    <span>© 2026 An Tâm Clinic</span>
+  </footer>
+</body>
+</html>

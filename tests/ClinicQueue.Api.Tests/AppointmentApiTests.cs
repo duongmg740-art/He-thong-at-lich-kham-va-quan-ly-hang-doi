@@ -157,4 +157,39 @@ public sealed class AppointmentApiTests
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Staff_queue_lists_patient_details_for_waiting_visits()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var booking = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            "Bệnh nhân chờ khám",
+            "0900000000",
+            slots[0].Id));
+        var appointment = await booking.Content.ReadFromJsonAsync<AppointmentResponse>();
+        Assert.NotNull(appointment);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+            var entity = await db.Appointments.SingleAsync(item => item.Id == appointment.Id);
+            entity.Status = AppointmentStatuses.Waiting;
+            entity.QueueNumber = 1;
+            await db.SaveChangesAsync();
+        }
+
+        var queue = await client.GetFromJsonAsync<StaffQueueResponse>(
+            $"/staff/queues/1?date={date:yyyy-MM-dd}");
+
+        Assert.NotNull(queue);
+        var waiting = Assert.Single(queue.Waiting);
+        Assert.Equal(appointment.Id, waiting.AppointmentId);
+        Assert.Equal("Bệnh nhân chờ khám", waiting.PatientName);
+        Assert.Equal("0900000000", waiting.Phone);
+    }
 }
