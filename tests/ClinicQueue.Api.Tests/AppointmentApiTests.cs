@@ -431,6 +431,105 @@ public sealed class AppointmentApiTests
             hub.WatchAppointment(Guid.NewGuid(), "invalid-access-token"));
     }
 
+    [Fact]
+    public async Task Readiness_reports_broker_failure_while_liveness_stays_healthy()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+
+        var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+
+        var readiness = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, readiness.StatusCode);
+        using var body = JsonDocument.Parse(await readiness.Content.ReadAsStringAsync());
+        Assert.Equal("unhealthy", body.RootElement.GetProperty("status").GetString());
+        Assert.Equal("connected", body.RootElement.GetProperty("database").GetString());
+        Assert.Equal("unavailable", body.RootElement.GetProperty("rabbitMq").GetString());
+    }
+
+    [Fact]
+    public async Task Readiness_warns_when_number_requests_and_outbox_messages_are_stale()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        factory.Services.GetRequiredService<TestRabbitMqHealthProbe>().IsAvailable = true;
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            "Bệnh nhân chờ cấp số",
+            "0900000000",
+            slots[0].Id));
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+
+        var oldTimestamp = DateTime.UtcNow.AddMinutes(-5);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+            var appointment = await db.Appointments.SingleAsync(
+                item => item.Id == created.Appointment.Id);
+            appointment.CreatedAt = oldTimestamp;
+            var outboxMessage = await db.OutboxMessages.SingleAsync(
+                item => item.RoutingKey == RabbitMqTopology.NumberRequestRoutingKey);
+            outboxMessage.CreatedAt = oldTimestamp;
+            await db.SaveChangesAsync();
+        }
+
+        var readiness = await client.GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, readiness.StatusCode);
+        using var body = JsonDocument.Parse(await readiness.Content.ReadAsStringAsync());
+        var report = body.RootElement;
+        Assert.Equal("degraded", report.GetProperty("status").GetString());
+        Assert.Equal(1, report.GetProperty("pendingNumberAppointments").GetInt32());
+        Assert.Equal(1, report.GetProperty("unpublishedOutboxMessages").GetInt32());
+        Assert.Equal(2, report.GetProperty("warnings").GetArrayLength());
+    }
+
+    [RabbitMqFact]
+    public async Task RabbitMq_worker_assigns_a_queue_number_to_a_pending_appointment()
+    {
+        using var factory = new ClinicApiFactory(enableHostedServices: true);
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            $"RabbitMQ test {Guid.NewGuid():N}",
+            "0900000000",
+            slots[0].Id));
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+
+        AppointmentResponse? appointment = null;
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var lookup = await GetAppointmentAsync(
+                client,
+                created.Appointment.Id,
+                created.AccessToken);
+            if (lookup.IsSuccessStatusCode)
+            {
+                appointment = await lookup.Content.ReadFromJsonAsync<AppointmentResponse>();
+                if (appointment?.Status == AppointmentStatuses.Waiting)
+                {
+                    break;
+                }
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        }
+
+        Assert.NotNull(appointment);
+        Assert.Equal(AppointmentStatuses.Waiting, appointment.Status);
+        Assert.NotNull(appointment.QueueNumber);
+        Assert.True(appointment.QueueNumber > 0);
+    }
+
     private static async Task LoginAsStaffAsync(HttpClient client)
     {
         var response = await client.PostAsJsonAsync(

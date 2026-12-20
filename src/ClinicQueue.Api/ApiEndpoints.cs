@@ -83,14 +83,100 @@ public static class ApiEndpoints
         app.MapPost(
             "/staff/logout",
             (Func<HttpContext, Task<IResult>>)StaffLogoutAsync).RequireAuthorization("Staff");
-        app.MapGet("/health", async (ClinicDbContext db, CancellationToken cancellationToken) =>
-        {
-            var databaseReady = await db.Database.CanConnectAsync(cancellationToken);
-            return databaseReady
-                ? Results.Ok(new { status = "healthy", database = "connected" })
-                : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        });
+        app.MapGet("/health/live", () => Results.Ok(new { status = "healthy" }));
+        app.MapGet("/health", GetReadinessAsync);
+        app.MapGet("/health/ready", GetReadinessAsync);
     }
+
+    private static async Task<IResult> GetReadinessAsync(
+        ClinicDbContext db,
+        IRabbitMqHealthProbe rabbitMq,
+        IConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        var databaseReady = await db.Database.CanConnectAsync(cancellationToken);
+        if (!databaseReady)
+        {
+            return Results.Json(new
+            {
+                status = "unhealthy",
+                database = "unavailable",
+                rabbitMq = "not_checked",
+                pendingNumberAppointments = (int?)null,
+                oldestPendingNumberAt = (DateTime?)null,
+                oldestPendingNumberAgeSeconds = (double?)null,
+                unpublishedOutboxMessages = (int?)null,
+                oldestUnpublishedOutboxAt = (DateTime?)null,
+                oldestUnpublishedOutboxAgeSeconds = (double?)null,
+                warnings = Array.Empty<string>()
+            }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var now = DateTime.UtcNow;
+        var pendingAppointments = db.Appointments
+            .AsNoTracking()
+            .Where(item => item.Status == AppointmentStatuses.PendingNumber);
+        var pendingNumberCount = await pendingAppointments.CountAsync(cancellationToken);
+        var oldestPendingNumberAt = pendingNumberCount == 0
+            ? null
+            : await pendingAppointments.Select(item => (DateTime?)item.CreatedAt)
+                .MinAsync(cancellationToken);
+
+        var unpublishedOutbox = db.OutboxMessages
+            .AsNoTracking()
+            .Where(item => item.PublishedAt == null);
+        var unpublishedOutboxCount = await unpublishedOutbox.CountAsync(cancellationToken);
+        var oldestUnpublishedOutboxAt = unpublishedOutboxCount == 0
+            ? null
+            : await unpublishedOutbox.Select(item => (DateTime?)item.CreatedAt)
+                .MinAsync(cancellationToken);
+
+        var warningAfterSeconds = Math.Max(
+            1,
+            configuration.GetValue("Health:PendingNumberWarningAfterSeconds", 120));
+        var warnings = new List<string>();
+        if (AgeInSeconds(oldestPendingNumberAt, now) is { } pendingAge &&
+            pendingAge >= warningAfterSeconds)
+        {
+            warnings.Add(
+                $"{pendingNumberCount} appointment(s) have remained PendingNumber for at least {warningAfterSeconds} seconds.");
+        }
+
+        if (AgeInSeconds(oldestUnpublishedOutboxAt, now) is { } outboxAge &&
+            outboxAge >= warningAfterSeconds)
+        {
+            warnings.Add(
+                $"{unpublishedOutboxCount} outbox message(s) have remained unpublished for at least {warningAfterSeconds} seconds.");
+        }
+
+        var brokerReady = await rabbitMq.IsAvailableAsync(cancellationToken);
+        var status = !brokerReady
+            ? "unhealthy"
+            : warnings.Count > 0
+                ? "degraded"
+                : "healthy";
+
+        var response = new
+        {
+            status,
+            database = "connected",
+            rabbitMq = brokerReady ? "connected" : "unavailable",
+            pendingNumberAppointments = pendingNumberCount,
+            oldestPendingNumberAt,
+            oldestPendingNumberAgeSeconds = AgeInSeconds(oldestPendingNumberAt, now),
+            unpublishedOutboxMessages = unpublishedOutboxCount,
+            oldestUnpublishedOutboxAt,
+            oldestUnpublishedOutboxAgeSeconds = AgeInSeconds(oldestUnpublishedOutboxAt, now),
+            warnings
+        };
+        var statusCode = brokerReady
+            ? StatusCodes.Status200OK
+            : StatusCodes.Status503ServiceUnavailable;
+        return Results.Json(response, statusCode: statusCode);
+    }
+
+    private static double? AgeInSeconds(DateTime? timestamp, DateTime now) =>
+        timestamp is null ? null : Math.Max(0, (now - timestamp.Value).TotalSeconds);
 
     private static async Task<IResult> CreateAppointmentAsync(
         CreateAppointmentRequest request,

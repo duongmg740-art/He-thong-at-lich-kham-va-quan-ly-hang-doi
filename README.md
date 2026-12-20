@@ -139,7 +139,7 @@ Tắt RabbitMQ khi không dùng:
 docker compose -f compose.yaml down
 ```
 
-Nếu RabbitMQ chưa chạy, API vẫn khởi động và lưu lịch cùng outbox vào SQLite. Lịch mới sẽ ở trạng thái `PendingNumber` cho đến khi worker xử lý được message. `/health` chỉ kiểm tra cơ sở dữ liệu, không kiểm tra RabbitMQ.
+Nếu RabbitMQ chưa chạy, API vẫn khởi động và lưu lịch cùng outbox vào SQLite. Lịch mới sẽ ở trạng thái `PendingNumber` cho đến khi worker xử lý được message. `/health/live` chỉ xác nhận tiến trình đang chạy; `/health/ready` và `/health` kiểm tra SQLite lẫn khả năng kết nối RabbitMQ. Khi broker lỗi, readiness trả `503`. Nếu lịch `PendingNumber` hoặc outbox message chưa gửi tồn tại quá 120 giây, phản hồi health trả `200` với `status: degraded` và danh sách `warnings` để cảnh báo mà không tự loại API khỏi hệ thống nhận request.
 
 ## API
 
@@ -159,7 +159,9 @@ Các endpoint dùng trực tiếp ở root, không có tiền tố `/api`.
 | `GET` | `/staff/queues/{doctorId}?date=yyyy-MM-dd` | Hàng đợi chi tiết, chỉ dành cho nhân viên đã đăng nhập |
 | `POST` | `/queues/{doctorId}/next?date=yyyy-MM-dd` | Gọi lượt chờ kế tiếp; cần phiên nhân viên |
 | `POST` | `/queues/{doctorId}/complete?date=yyyy-MM-dd` | Kết thúc lượt đang khám; cần phiên nhân viên |
-| `GET` | `/health` | Kiểm tra kết nối cơ sở dữ liệu |
+| `GET` | `/health/live` | Liveness: kiểm tra tiến trình API |
+| `GET` | `/health/ready` | Readiness: kiểm tra database, RabbitMQ và backlog |
+| `GET` | `/health` | Bí danh readiness, giữ tương thích với đường dẫn cũ |
 
 `date` là tùy chọn ở các endpoint hàng đợi/khung giờ; mặc định là ngày hiện tại theo giờ local của máy chạy API. Dữ liệu giờ khám mẫu bắt đầu từ ngày kế tiếp.
 
@@ -223,11 +225,22 @@ Các kiểm thử hiện có bao gồm:
 
 - Đặt lịch làm giảm một chỗ; hủy lịch trả lại chỗ.
 - Từ chối yêu cầu thiếu tên bệnh nhân.
+- Chấp nhận số Việt Nam 10 chữ số, đầu số `+84` và định dạng có dấu phân cách; từ chối số sai định dạng.
 - Từ chối lượt đặt vượt quá sức chứa với `409 Conflict`.
+- Kiểm tra đặt chỗ đồng thời không vượt quá sức chứa khung giờ.
+- Cấp số idempotent, ghi notification vào outbox và kiểm tra chuyển lượt kế tiếp/kết thúc lượt cuối.
 - Kết thúc lượt đang khám và từ chối khi không có lượt hiện hành.
 - Bảo vệ API nhân viên bằng phiên đăng nhập và giới hạn truy cập lịch bằng mã riêng.
+- Kiểm tra liveness/readiness, tình trạng RabbitMQ và cảnh báo backlog `PendingNumber`/outbox.
 
-Test dùng SQLite tạm, không cần RabbitMQ. RabbitMQ worker và luồng SignalR end-to-end cần được kiểm tra thêm khi broker đang chạy.
+Các test mặc định dùng SQLite tạm, không cần RabbitMQ. Một test tích hợp tùy chọn khởi chạy hosted worker thật để xác nhận cấp số qua broker; chạy test đó khi RabbitMQ đang hoạt động:
+
+```powershell
+$env:RABBITMQ_TEST_HOST = "localhost"
+dotnet test ClinicQueue.slnx --filter "FullyQualifiedName~RabbitMq_worker"
+```
+
+Có thể đặt `RABBITMQ_TEST_USERNAME` và `RABBITMQ_TEST_PASSWORD` nếu broker dùng credential khác giá trị local mặc định. Test RabbitMQ tự bỏ qua nếu không đặt `RABBITMQ_TEST_HOST`; các test còn lại vẫn chạy bình thường. Kiểm thử SignalR hiện bao gồm xác thực quyền tham gia group lịch hẹn; nên chạy thêm smoke test realtime trên broker local trước khi triển khai.
 
 ## Giới hạn và lưu ý triển khai
 

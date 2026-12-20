@@ -15,6 +15,7 @@ public sealed class RabbitMqConnectionProvider
             Port = settings.GetValue("Port", 5672),
             UserName = settings["UserName"] ?? "guest",
             Password = settings["Password"] ?? "guest",
+            RequestedConnectionTimeout = TimeSpan.FromSeconds(5),
             DispatchConsumersAsync = true,
             AutomaticRecoveryEnabled = true,
             NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
