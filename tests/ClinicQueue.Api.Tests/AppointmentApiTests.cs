@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using ClinicQueue.Api.Contracts;
 using ClinicQueue.Api.Data;
 using ClinicQueue.Api.Models;
+using ClinicQueue.Api.Realtime;
 using ClinicQueue.Api.Services;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,6 +161,32 @@ public sealed class AppointmentApiTests
         {
             await DeleteAppointmentAsync(client, appointment.Appointment.Id, appointment.AccessToken);
         }
+    }
+
+    [Fact]
+    public async Task Concurrent_bookings_do_not_exceed_slot_capacity()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var slot = slots[0];
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, slot.Capacity + 5)
+            .Select(index => client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+                $"Bệnh nhân {index}",
+                "0900000000",
+                slot.Id))));
+
+        Assert.Equal(slot.Capacity, responses.Count(response => response.StatusCode == HttpStatusCode.Accepted));
+        Assert.Equal(5, responses.Count(response => response.StatusCode == HttpStatusCode.Conflict));
+        Assert.DoesNotContain(responses, response => response.StatusCode >= HttpStatusCode.InternalServerError);
+        var remainingSlots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(remainingSlots);
+        Assert.Equal(0, remainingSlots[0].AvailableCount);
     }
 
     [Fact]
@@ -391,6 +419,16 @@ public sealed class AppointmentApiTests
         Assert.True(tokens.IsValid(appointmentId, token));
         Assert.False(tokens.IsValid(Guid.NewGuid(), token));
         Assert.False(tokens.IsValid(appointmentId, $"{token}tampered"));
+    }
+
+    [Fact]
+    public async Task SignalR_appointment_group_rejects_invalid_access_tokens()
+    {
+        var accessTokens = new AppointmentAccessTokenService(new EphemeralDataProtectionProvider());
+        var hub = new QueueHub(accessTokens);
+
+        await Assert.ThrowsAsync<HubException>(() =>
+            hub.WatchAppointment(Guid.NewGuid(), "invalid-access-token"));
     }
 
     private static async Task LoginAsStaffAsync(HttpClient client)
