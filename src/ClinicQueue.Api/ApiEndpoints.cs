@@ -103,9 +103,10 @@ public static class ApiEndpoints
             return Results.BadRequest(new { message = "Họ tên phải có từ 1 đến 120 ký tự." });
         }
 
-        if (string.IsNullOrWhiteSpace(request.Phone) || request.Phone.Trim().Length > 30)
+        if (request.Phone is null || request.Phone.Trim().Length > 30 ||
+            !PhoneNumberValidator.TryNormalize(request.Phone, out var phone))
         {
-            return Results.BadRequest(new { message = "Vui lòng nhập số điện thoại hợp lệ (tối đa 30 ký tự)." });
+            return Results.BadRequest(new { message = "Vui lòng nhập số điện thoại Việt Nam hợp lệ." });
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -132,7 +133,7 @@ public static class ApiEndpoints
         {
             Id = Guid.NewGuid(),
             PatientName = request.PatientName.Trim(),
-            Phone = request.Phone.Trim(),
+            Phone = phone,
             DoctorId = slot.DoctorId,
             Doctor = slot.Doctor,
             SlotId = slot.Id,

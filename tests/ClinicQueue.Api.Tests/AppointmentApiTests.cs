@@ -83,6 +83,47 @@ public sealed class AppointmentApiTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("1234567890")]
+    [InlineData("091234567")]
+    [InlineData("09123456789")]
+    [InlineData("09000/00000")]
+    public async Task Booking_rejects_invalid_vietnamese_phone_numbers(string phone)
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/appointments", new
+        {
+            patientName = "Bệnh nhân",
+            phone,
+            slotId = 1
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Booking_normalizes_vietnamese_international_phone_number()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+
+        var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            "Bệnh nhân",
+            " +84 (912) 345-678 ",
+            slots[0].Id));
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+        Assert.Equal("0912345678", created.Appointment.Phone);
+    }
+
     [Fact]
     public async Task Booking_rejects_capacity_overflow()
     {
