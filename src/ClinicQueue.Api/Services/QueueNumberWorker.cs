@@ -1,8 +1,5 @@
 using System.Text.Json;
 using ClinicQueue.Api.Contracts;
-using ClinicQueue.Api.Data;
-using ClinicQueue.Api.Models;
-using Microsoft.EntityFrameworkCore;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
@@ -38,7 +35,10 @@ public sealed class QueueNumberWorker(
 
                     try
                     {
-                        await AssignNumberAsync(request, stoppingToken);
+                        await using var scope = scopeFactory.CreateAsyncScope();
+                        var assignment = scope.ServiceProvider
+                            .GetRequiredService<QueueNumberAssignmentService>();
+                        await assignment.AssignAsync(request.AppointmentId, stoppingToken);
                         channel.BasicAck(delivery.DeliveryTag, multiple: false);
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -80,59 +80,6 @@ public sealed class QueueNumberWorker(
             request = null!;
             return false;
         }
-    }
-
-    private async Task AssignNumberAsync(NumberRequestMessage request, CancellationToken cancellationToken)
-    {
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var appointment = await db.Appointments
-            .Include(item => item.Slot)
-            .FirstOrDefaultAsync(item => item.Id == request.AppointmentId, cancellationToken);
-
-        if (appointment is null || appointment.Status != AppointmentStatuses.PendingNumber)
-        {
-            return;
-        }
-
-        var queueDate = appointment.Slot.StartsAt.Date;
-        var nextNumber = await db.Appointments
-            .Where(item =>
-                item.DoctorId == appointment.DoctorId &&
-                item.Slot.StartsAt >= queueDate &&
-                item.Slot.StartsAt < queueDate.AddDays(1) &&
-                item.QueueNumber != null)
-            .Select(item => item.QueueNumber ?? 0)
-            .DefaultIfEmpty(0)
-            .MaxAsync(cancellationToken) + 1;
-
-        appointment.QueueNumber = nextNumber;
-        appointment.Status = AppointmentStatuses.Waiting;
-        await db.SaveChangesAsync(cancellationToken);
-
-        var queue = await db.DoctorQueues
-            .AsNoTracking()
-            .FirstOrDefaultAsync(item =>
-                item.DoctorId == appointment.DoctorId && item.QueueDate == queueDate, cancellationToken);
-        var waitingCount = await db.Appointments.CountAsync(item =>
-            item.DoctorId == appointment.DoctorId &&
-            item.Slot.StartsAt >= queueDate &&
-            item.Slot.StartsAt < queueDate.AddDays(1) &&
-            item.Status == AppointmentStatuses.Waiting, cancellationToken);
-
-        db.OutboxMessages.Add(QueueEventFactory.Create(
-            new QueueUpdatedMessage(
-                appointment.Id,
-                appointment.DoctorId,
-                queueDate,
-                appointment.QueueNumber,
-                queue?.CurrentServingNumber ?? 0,
-                waitingCount,
-                appointment.Status)));
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
     }
 
     private static async Task WaitForShutdownAsync(CancellationToken cancellationToken)

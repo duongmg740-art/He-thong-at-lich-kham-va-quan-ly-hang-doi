@@ -61,6 +61,7 @@ builder.Services.AddRateLimiter(options =>
             })));
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<RabbitMqConnectionProvider>();
+builder.Services.AddScoped<QueueNumberAssignmentService>();
 builder.Services.AddHostedService<OutboxPublisherService>();
 builder.Services.AddHostedService<QueueNumberWorker>();
 builder.Services.AddHostedService<QueueNotificationWorker>();

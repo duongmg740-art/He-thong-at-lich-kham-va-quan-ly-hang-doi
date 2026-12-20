@@ -7,6 +7,7 @@ using ClinicQueue.Api.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 
 namespace ClinicQueue.Api.Tests;
 
@@ -221,6 +222,101 @@ public sealed class AppointmentApiTests
     }
 
     [Fact]
+    public async Task Queue_number_assignment_is_idempotent_and_records_notification_outbox()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            "Bệnh nhân cấp số",
+            "0900000000",
+            slots[0].Id));
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var assignment = scope.ServiceProvider.GetRequiredService<QueueNumberAssignmentService>();
+            await assignment.AssignAsync(created.Appointment.Id, CancellationToken.None);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var assignment = scope.ServiceProvider.GetRequiredService<QueueNumberAssignmentService>();
+            await assignment.AssignAsync(created.Appointment.Id, CancellationToken.None);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+            var appointment = await db.Appointments.SingleAsync(
+                item => item.Id == created.Appointment.Id);
+            Assert.Equal(AppointmentStatuses.Waiting, appointment.Status);
+            Assert.Equal(1, appointment.QueueNumber);
+
+            var notifications = await db.OutboxMessages
+                .Where(message => message.RoutingKey == RabbitMqTopology.QueueUpdateRoutingKey)
+                .ToListAsync();
+            var notification = Assert.Single(notifications);
+            using var payload = JsonDocument.Parse(notification.Payload);
+            Assert.Equal(
+                created.Appointment.Id,
+                payload.RootElement.GetProperty("appointmentId").GetGuid());
+            Assert.Equal(
+                AppointmentStatuses.Waiting,
+                payload.RootElement.GetProperty("status").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Calling_next_completes_previous_visit_and_starts_the_next()
+    {
+        using var factory = new ClinicApiFactory();
+        using var client = factory.CreateClient();
+        var date = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        var slots = await client.GetFromJsonAsync<List<SlotResponse>>(
+            $"/doctors/1/slots?date={date:yyyy-MM-dd}");
+        Assert.NotNull(slots);
+        var previous = await CreateAppointmentAsync(client, slots[0].Id, "Bệnh nhân trước");
+        var next = await CreateAppointmentAsync(client, slots[0].Id, "Bệnh nhân tiếp theo");
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+            var previousEntity = await db.Appointments.SingleAsync(item => item.Id == previous.Id);
+            previousEntity.Status = AppointmentStatuses.Serving;
+            previousEntity.QueueNumber = 1;
+            var nextEntity = await db.Appointments.SingleAsync(item => item.Id == next.Id);
+            nextEntity.Status = AppointmentStatuses.Waiting;
+            nextEntity.QueueNumber = 2;
+            db.DoctorQueues.Add(new DoctorQueue
+            {
+                DoctorId = 1,
+                QueueDate = date.ToDateTime(TimeOnly.MinValue),
+                CurrentServingNumber = 1
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await LoginAsStaffAsync(client);
+        var response = await client.PostAsync(
+            $"/queues/1/next?date={date:yyyy-MM-dd}",
+            content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var served = await response.Content.ReadFromJsonAsync<AppointmentResponse>();
+        Assert.NotNull(served);
+        Assert.Equal(next.Id, served.Id);
+        Assert.Equal(AppointmentStatuses.Serving, served.Status);
+        await using var verifyScope = factory.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<ClinicDbContext>();
+        Assert.Equal(
+            AppointmentStatuses.Completed,
+            (await verifyDb.Appointments.SingleAsync(item => item.Id == previous.Id)).Status);
+    }
+
+    [Fact]
     public async Task Staff_queue_lists_patient_details_for_waiting_visits()
     {
         using var factory = new ClinicApiFactory();
@@ -303,6 +399,21 @@ public sealed class AppointmentApiTests
             "/staff/login",
             new StaffLoginRequest("test-staff", "test-password"));
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    private static async Task<AppointmentResponse> CreateAppointmentAsync(
+        HttpClient client,
+        int slotId,
+        string patientName)
+    {
+        var response = await client.PostAsJsonAsync("/appointments", new CreateAppointmentRequest(
+            patientName,
+            "0900000000",
+            slotId));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<AppointmentCreatedResponse>();
+        Assert.NotNull(created);
+        return created.Appointment;
     }
 
     private static async Task<HttpResponseMessage> GetAppointmentAsync(
